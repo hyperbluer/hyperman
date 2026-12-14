@@ -1,0 +1,47 @@
+services:
+  hyperman:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: hyperman-daemon
+    restart: unless-stopped
+    env_file:
+      - path: ./deploy/.env
+        required: false
+    environment:
+      HYPERMAN_HOME: /data
+      HYPERMAN_HOST: 0.0.0.0
+      HYPERMAN_PORT: 18790
+      HYPERMAN_WEB_DIST_DIR: /app/web-dist
+    ports:
+      # Bound to loopback by default so --profile https (Caddy) does not expose plaintext :18790 publicly
+      - "127.0.0.1:${HYPERMAN_BIND_PORT:-18790}:18790"
+    volumes:
+      - hyperman_data:/data
+      # Optional: bind a synced Obsidian Vault folder on the cloud server
+      # - /srv/obsidian-vault:/vault
+
+  # Optional automatic HTTPS reverse proxy (start with: docker compose --profile https up -d)
+  caddy:
+    image: caddy:2-alpine
+    container_name: hyperman-caddy
+    profiles: ["https"]
+    restart: unless-stopped
+    depends_on:
+      hyperman:
+        condition: service_healthy
+    env_file:
+      - path: ./deploy/.env
+        required: false
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  hyperman_data:
+  caddy_data:
+  caddy_config:

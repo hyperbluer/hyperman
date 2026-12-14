@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.hyperman.daemon</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__UV_BIN__</string>
+        <string>run</string>
+        <string>uvicorn</string>
+        <string>app.main:app</string>
+        <string>--host</string>
+        <string>0.0.0.0</string>
+        <string>--port</string>
+        <string>18790</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>__DAEMON_DIR__</string>
+
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key>
+        <string>__HOME__</string>
+        <key>HYPERMAN_HOME</key>
+        <string>__HYPERMAN_HOME__</string>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin:__HOME__/.cargo/bin:__HOME__/.codebuddy/bin:__HOME__/.gemini/antigravity/bin:/Applications/Codex.app/Contents/Resources</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>__HYPERMAN_HOME__/logs/daemon.stdout.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>__HYPERMAN_HOME__/logs/daemon.stderr.log</string>
+</dict>
+</plist>

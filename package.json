@@ -1,0 +1,15 @@
+{
+  "name": "hyperman-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Hyperman - Local-first AI personal workbench (Mac Desktop + iOS Companion + Python Daemon)",
+  "packageManager": "pnpm@10.11.0",
+  "scripts": {
+    "dev:web": "pnpm --filter @hyperman/web dev",
+    "build:web": "pnpm --filter @hyperman/web build",
+    "typecheck:web": "pnpm --filter @hyperman/web typecheck",
+    "dev:desktop": "pnpm --filter @hyperman/desktop tauri dev",
+    "build:desktop": "pnpm --filter @hyperman/desktop tauri build"
+  }
+}

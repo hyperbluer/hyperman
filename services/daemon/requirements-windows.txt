@@ -1,0 +1,5 @@
+# Extra Python packages bundled into Windows hyperman-daemon.exe for
+# cross-platform Chinese A4 PDF generation and PDF page rendering.
+reportlab>=4.2.0
+pypdfium2>=4.30.0
+pillow>=10.4.0

@@ -1,0 +1,25 @@
+# Automatic HTTPS reverse proxy for Hyperman Cloud Deployment
+# Set HYPERMAN_DOMAIN=hyperman.yourdomain.com in deploy/.env and run:
+#   docker compose --profile https up -d
+
+{$HYPERMAN_DOMAIN:localhost} {
+    encode gzip zstd
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "no-referrer"
+        Permissions-Policy "camera=(self), microphone=(self), geolocation=()"
+        -Server
+    }
+
+    reverse_proxy hyperman:18790 {
+        # Disable buffering so AI Chat SSE streaming & WebSocket stay real-time
+        flush_interval -1
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+}
