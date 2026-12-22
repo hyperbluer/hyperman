@@ -1018,6 +1018,8 @@ export interface ChatConversation {
   system_prompt: string | null;
   temperature: number;
   pinned: boolean;
+  agent_enabled?: boolean;
+  auto_approve_writes?: boolean;
   message_count: number;
   last_message_preview: string | null;
   context_summary?: string | null;
@@ -1025,6 +1027,120 @@ export interface ChatConversation {
   estimated_context_tokens?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface ChatToolCallRecord {
+  id: string;
+  name: string;
+  label?: string;
+  mode: "read" | "write";
+  arguments: Record<string, unknown>;
+  status: "running" | "awaiting_approval" | "ok" | "rejected" | "error";
+  result?: Record<string, unknown> | null;
+  duration_ms?: number | null;
+  approval_id?: string | null;
+}
+
+export interface ChatImageInput {
+  data_base64: string;
+  mime_type: string;
+  name?: string;
+}
+
+export interface ChatToolInfo {
+  name: string;
+  label: string;
+  description: string;
+  mode: "read" | "write";
+  source?: string;
+  enabled?: boolean;
+}
+
+export type McpTransport = "stdio" | "http";
+
+export interface McpToolSummary {
+  name: string;
+  namespaced_name: string;
+  description: string;
+  mode: "read" | "write";
+}
+
+export interface McpServerItem {
+  id: string;
+  name: string;
+  slug: string;
+  transport: McpTransport;
+  command: string | null;
+  args: string[];
+  url: string | null;
+  has_secrets: boolean;
+  secret_keys: string[];
+  enabled: boolean;
+  tool_mode: "read" | "write";
+  tools: McpToolSummary[];
+  last_status: string;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type MemoryCategory = "profile" | "preference" | "rule" | "fact";
+
+export interface UserMemory {
+  id: string;
+  category: MemoryCategory;
+  content: string;
+  tags: string[];
+  importance: number;
+  pinned: boolean;
+  source_conv_id: string | null;
+  access_count: number;
+  last_accessed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MemorySyncResult {
+  ok: boolean;
+  rel_path: string;
+  doc_id: string;
+  memory_count: number;
+}
+
+export interface MemoryEpisode {
+  id: string;
+  title: string;
+  summary: string;
+  decisions: string[];
+  open_items: string[];
+  tags: string[];
+  source_conv_id: string | null;
+  period_date: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface HybridSearchResultItem {
+  entity_type: "memory" | "episode" | "obsidian";
+  entity_id: string;
+  title: string;
+  snippet: string;
+  score: number;
+  retrieval_mode: "hybrid" | "fts" | "vector";
+  meta: Record<string, unknown>;
+}
+
+export interface HybridSearchResponse {
+  query: string;
+  used_vector: boolean;
+  results: HybridSearchResultItem[];
+}
+
+export interface EmbeddingConfig {
+  enabled: boolean;
+  provider_id: string | null;
+  model: string | null;
+  indexed_vectors: number;
 }
 
 export interface ChatCompactResult {
@@ -1056,6 +1172,7 @@ export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string;
   reasoning_content: string | null;
+  tool_calls?: ChatToolCallRecord[];
   provider_id: string | null;
   provider_name: string | null;
   model: string | null;

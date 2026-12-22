@@ -70,49 +70,121 @@ interface ChangelogMeta {
 
 const FALLBACK_LATEST: LatestMeta = {
   app_name: "Hyperman",
-  latest_version: "0.1.0",
-  released_at: "2026-12-10",
+  latest_version: "0.2.0",
+  released_at: "2026-12-21",
   website_url: "https://hyperman.space",
   email: "service@hyperman.space",
   repo_url: "https://github.com/hyperbluer/hyperman",
   changelog_url: CHANGELOG_JSON_URL,
   summary: {
     "zh-CN":
-      "首发版本：集成多模型 AI 对话与自动容灾、多品类投资助手与 F10 深度档案、K12 轻量学习辅导与 A4 打印、四大开发 Agent 指挥台、Obsidian 双向同步、四套主题皮肤、三语切换及原生桌面通知。",
+      "v0.2.0 重大升级：全新原生个人助理智能体（丰富本地工具 + 写入二次确认/自动放行开关）、短期/中期/长期三层记忆中心（Obsidian Memory.md 双向同步 + FTS5/Embedding 混合检索）、标准 MCP Client（stdio/HTTP）、主对话多模态贴图识图及微信 /ask、/记住 联动。",
     "zh-TW":
-      "首發版本：整合多模型 AI 對話與自動容災、多品類投資助手與 F10 深度檔案、K12 輕量學習輔導與 A4 列印、四大開發 Agent 指揮台、Obsidian 雙向同步、四套主題皮膚、三語切換及原生桌面通知。",
+      "v0.2.0 重大升級：全新原生個人助理智能體（豐富本機工具 + 寫入二次確認/自動放行開關）、短期/中期/長期三層記憶中心（Obsidian Memory.md 雙向同步 + FTS5/Embedding 混合檢索）、標準 MCP Client（stdio/HTTP）、主對話多模態貼圖識圖及微信 /ask、/記住 聯動。",
     "en-US":
-      "Initial release featuring Multi-Model AI Chat with auto-failover, Multi-Asset Investing & F10 Profiles, K12 Study Companion with printable A4 PDFs, 4-Agent Coding Hub, Obsidian 2-Way Sync, 4 Visual Themes, 3 Languages, and Native Desktop Notifications.",
+      "v0.2.0 Major Release: Native Personal Assistant Agent (rich local tools + write confirmation & per-thread auto-approve), 3-Tier Personal Memory (two-way Obsidian Memory.md sync + FTS5/Embedding hybrid search), Standard MCP Client (stdio & HTTP), Multimodal Image Chat, and WeChat /ask & /remember commands.",
   },
   downloads: {
     macos_arm64: {
       available: true,
       label: "macOS (Apple Silicon M1/M2/M3/M4)",
-      filename: "Hyperman_0.1.0_aarch64.dmg",
+      filename: "Hyperman_0.2.0_aarch64.dmg",
       size: "~33 MB",
-      url: "https://hyperman.space/downloads/Hyperman_0.1.0_aarch64.dmg",
+      url: "https://hyperman.space/downloads/Hyperman_0.2.0_aarch64.dmg",
       mirror_url:
-        "https://github.com/hyperbluer/hyperman/releases/latest/download/Hyperman_0.1.0_aarch64.dmg",
+        "https://github.com/hyperbluer/hyperman/releases/latest/download/Hyperman_0.2.0_aarch64.dmg",
     },
     macos_x64: {
-      available: false,
+      available: true,
       label: "macOS (Intel x64)",
-      filename: "Hyperman_0.1.0_x64.dmg",
-      url: "",
+      filename: "Hyperman_0.2.0_x64.dmg",
+      size: "~32 MB",
+      url: "https://hyperman.space/downloads/Hyperman_0.2.0_x64.dmg",
+      mirror_url:
+        "https://github.com/hyperbluer/hyperman/releases/latest/download/Hyperman_0.2.0_x64.dmg",
     },
     windows_x64: {
-      available: false,
+      available: true,
       label: "Windows 10/11 (x64)",
-      filename: "Hyperman_0.1.0_x64-setup.exe",
-      url: "",
+      filename: "Hyperman_0.2.0_x64-setup.exe",
+      size: "~44 MB",
+      url: "https://hyperman.space/downloads/Hyperman_0.2.0_x64-setup.exe",
+      mirror_url:
+        "https://github.com/hyperbluer/hyperman/releases/latest/download/Hyperman_0.2.0_x64-setup.exe",
     },
   },
 };
 
 const FALLBACK_CHANGELOG: ChangelogMeta = {
   app_name: "Hyperman",
-  updated_at: "2026-12-10",
+  updated_at: "2026-12-21",
   releases: [
+    {
+      version: "0.2.0",
+      released_at: "2026-12-21",
+      title: {
+        "zh-CN": "原生个人助理智能体、三层记忆、MCP 与多模态对话",
+        "zh-TW": "原生個人助理智能體、三層記憶、MCP 與多模態對話",
+        "en-US": "Native Personal Agent, 3-Tier Memory, MCP & Multimodal Chat",
+      },
+      items: [
+        {
+          type: "new",
+          text: {
+            "zh-CN":
+              "原生个人助理智能体与全站本地工具：支持 OpenAI / Anthropic / Gemini 三协议流式 Tool Calling，覆盖待办、提醒、收件箱、Obsidian、投研持仓/观察池/快讯、今日快报、常用软件、商业项目/CRM、成本账本、K12 错题与本地编码 Agent 派发；所有写入默认需二次确认，支持对话级自动放行开关。",
+            "zh-TW":
+              "原生個人助理智能體與全站本機工具：支援 OpenAI / Anthropic / Gemini 三協定串流 Tool Calling，涵蓋待辦、提醒、收件匣、Obsidian、投研持倉/觀察池/快訊、今日快報、常用軟體、商業專案/CRM、成本帳本、K12 錯題與本機編碼 Agent 派發；所有寫入預設需二次確認，支援對話級自動放行開關。",
+            "en-US":
+              "Native Personal Agent & Local Tools: Multi-protocol streaming Tool Calling (OpenAI / Anthropic / Gemini) across Todos, Reminders, Inbox, Obsidian, Investing holdings/watchlists/flashes, Daily Briefs, Software, Business/CRM, Costs, K12 Mistakes, and Dev Agent dispatch — with interactive write confirmation and per-thread auto-approve.",
+          },
+        },
+        {
+          type: "new",
+          text: {
+            "zh-CN":
+              "三层个人记忆体系：短期上下文压缩 + 中期情景摘要自动沉淀（含每日晚间回顾）+ 长期画像/偏好/规则管理；支持 Obsidian Hyperman/Memory.md 双向同步与 FTS5 + Embedding 向量 RRF 混合语义检索。",
+            "zh-TW":
+              "三層個人記憶體系：短期上下文壓縮 + 中期情景摘要自動沉澱（含每日晚間回顧）+ 長期畫像/偏好/規則管理；支援 Obsidian Hyperman/Memory.md 雙向同步與 FTS5 + Embedding 向量 RRF 混合語意檢索。",
+            "en-US":
+              "3-Tier Personal Memory: Short-term compaction, medium-term episodic summaries (plus nightly digest), and long-term profile/preference/rule memory with two-way Obsidian Memory.md sync and FTS5 + Embedding RRF hybrid semantic search.",
+          },
+        },
+        {
+          type: "new",
+          text: {
+            "zh-CN":
+              "标准 MCP Client 与单工具启停：支持挂载外部 stdio 本地进程与 Streamable HTTP 远程 MCP 服务（独立 0600 密钥文件，不入库），并在 Chat 顶栏「工具/MCP」抽屉可视管理与启停。",
+            "zh-TW":
+              "標準 MCP Client 與單工具啟停：支援掛載外部 stdio 本機行程與 Streamable HTTP 遠端 MCP 服務（獨立 0600 金鑰檔案，不入庫），並在 Chat 頂欄「工具/MCP」抽屜可視管理與啟停。",
+            "en-US":
+              "Standard MCP Client & Per-Tool Toggles: Attach external stdio or Streamable HTTP MCP servers (isolated 0600 secret store) and toggle individual tools in the Tools/MCP drawer.",
+          },
+        },
+        {
+          type: "new",
+          text: {
+            "zh-CN":
+              "主 Chat 多模态图片输入与微信智能体指令：支持对话内上传或直接粘贴截图给三协议大模型识图；微信 ClawBot 新增 /ask 智能体问答、/记住 与 /记忆 指令。",
+            "zh-TW":
+              "主 Chat 多模態圖片輸入與微信智能體指令：支援對話內上傳或直接貼上截圖給三協定大模型識圖；微信 ClawBot 新增 /ask 智能體問答、/記住 與 /記憶 指令。",
+            "en-US":
+              "Multimodal Image Chat & WeChat Agent Commands: Upload or paste screenshots directly in Chat across all 3 LLM protocols; WeChat ClawBot adds /ask, /remember, and /memory commands.",
+          },
+        },
+        {
+          type: "improved",
+          text: {
+            "zh-CN":
+              "智能体对话自动注入实时本地时间与星期，对不支持 Tool Calling 的模型自动无工具降级重试，并全面对齐跨模块 WebSocket 实时刷新。",
+            "zh-TW":
+              "智能體對話自動注入即時本機時間與星期，對不支援 Tool Calling 的模型自動無工具降級重試，並全面對齊跨模組 WebSocket 即時重新整理。",
+            "en-US":
+              "Injects live local time/weekday into Agent prompts, automatically falls back to plain chat for non-tool models, and aligns cross-module WebSocket live refreshes.",
+          },
+        },
+      ],
+    },
     {
       version: "0.1.0",
       released_at: "2026-12-10",
@@ -235,7 +307,7 @@ interface Props {
 
 export function AboutView({ health, onUpdateChecked }: Props) {
   const { locale, tx } = useI18n();
-  const currentVersion = health?.version || "0.1.0";
+  const currentVersion = health?.version || "0.2.0";
 
   const [latest, setLatest] = useState<LatestMeta>(FALLBACK_LATEST);
   const [changelog, setChangelog] = useState<ChangelogMeta>(FALLBACK_CHANGELOG);

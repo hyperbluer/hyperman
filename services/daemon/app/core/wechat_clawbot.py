@@ -28,8 +28,11 @@ from sqlalchemy import select
 from app.api.ws import event_hub
 from app.config import settings
 from app.core.agent_hub import _detect_system_proxy, agent_hub
+from app.core.agent_tools import TOOL_BY_NAME, execute_personal_tool, get_llm_tool_schemas
 from app.core.ai_router import triage_inbox_item
 from app.core.ids import new_ulid, utc_now_iso
+from app.core.llm_client import resolve_default_llm_config, stream_llm_chat
+from app.core.memory_engine import build_core_memory_prompt, create_memory, list_memories
 from app.core.sanitizer import SensitiveContentError, assert_no_secrets
 from app.core.study_engine import (
     SUPPORTED_EXTS,
@@ -1303,8 +1306,10 @@ class WeChatClawBotClient:
             link = self._build_hyperman_url("/")
             return (
                 "Hyperman 微信指令指南：\n"
-                "【日常与 Agent】\n"
+                "【日常与个人助理 Agent】\n"
                 "• 直接发文字/链接 → 自动收入收件箱并 AI 分诊\n"
+                "• /ask <问题>（或 问 <问题>）→ 调用个人助理智能体（自动查待办/笔记/记忆）\n"
+                "• /记住 <内容> → 沉淀长期个人记忆；/记忆 [关键词] → 检索长期记忆\n"
                 "• /todo <内容> → 立即新建待办\n"
                 "• /today → 查看今日重点待办与状态\n"
                 "• 允许 / 拒绝 → 审批最近一条等待中的 Agent 操作\n\n"
@@ -1446,6 +1451,33 @@ class WeChatClawBotClient:
                 await event_hub.broadcast("todo.updated", {"action": "created", "id": todo.id})
             return f"✅ 已添加待办：{todo_title}"
 
+        if trimmed.startswith(("/记住 ", "记住 ")):
+            mem_text = trimmed.split(" ", 1)[1].strip()
+            if not mem_text:
+                return "用法：/记住 你的偏好、画像或长期事实"
+            with factory() as db:
+                mem, created = create_memory(
+                    db, content=mem_text, category="preference", importance=4, tags=["wechat"]
+                )
+                await event_hub.broadcast("memories.updated", {"action": "created", "id": mem.id})
+            verb = "已记住" if created else "已更新记忆"
+            return f"🧠 {verb}：{mem.content}"
+
+        if lower == "/记忆" or trimmed.startswith(("/记忆 ", "记忆 ")):
+            kw = trimmed.split(" ", 1)[1].strip() if " " in trimmed else ""
+            with factory() as db:
+                rows = list_memories(db, query=kw or None, limit=8)
+            if not rows:
+                return "🧠 暂无匹配的长期记忆。发送「/记住 内容」可添加。"
+            lines = [f"• [{m.category}] {m.content}" for m in rows]
+            return "🧠 长期记忆：\n" + "\n".join(lines)
+
+        if lower.startswith(("/ask ", "/ai ")) or trimmed.startswith("问 "):
+            question = trimmed.split(" ", 1)[1].strip()
+            if not question:
+                return "用法：/ask 你的问题（例如：/ask 今天有哪些高优待办？）"
+            return await self._handle_personal_agent_ask(question)
+
         # Archive forwarded text straight into study_materials when K12 capture mode is active
         active_capture_subj = self._get_capture_subject(user_id)
         if active_capture_subj and not trimmed.startswith("/"):
@@ -1495,6 +1527,93 @@ class WeChatClawBotClient:
             f"📥 已收入 Hyperman 收件箱（AI 建议：{triaged.get('suggested_type', 'todo')}）\n"
             f"发 /help 可查看全部微信指令。"
         )
+
+    async def _handle_personal_agent_ask(self, question: str) -> str:
+        """Run a concise Personal Assistant Agent turn (read tools + memory) for WeChat."""
+        factory = get_session_factory()
+        with factory() as db:
+            cfg = resolve_default_llm_config(db)
+            core_mem = build_core_memory_prompt(db)
+        if cfg is None:
+            return "⚠️ 尚未配置默认大模型 API，请先在 Hyperman「大模型配置」中启用。"
+
+        now_local = datetime.now().astimezone()
+        weekdays = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+        now_label = f"{now_local.strftime('%Y-%m-%d %H:%M')}（{weekdays[now_local.weekday()]}）"
+        sys_prompt = (
+            f"[当前本地时间] {now_label}。\n"
+            "你是 Hyperman 微信端个人助理智能体。请简洁直接地回答问题（适合手机阅读）。"
+            "可调用只读工具查询待办、提醒、收件箱、Obsidian 笔记、投研、错题本、长期与情景记忆。"
+        )
+        if core_mem:
+            sys_prompt = f"{sys_prompt}\n\n{core_mem}"
+
+        read_tools = [
+            s
+            for s in get_llm_tool_schemas()
+            if (TOOL_BY_NAME.get(s["name"]) and TOOL_BY_NAME[s["name"]].mode == "read")
+        ]
+        messages: list[dict[str, Any]] = [{"role": "user", "content": question}]
+        final_chunks: list[str] = []
+
+        try:
+            for _step in range(3):
+                step_text: list[str] = []
+                step_calls: list[dict[str, Any]] = []
+                async for kind, val in stream_llm_chat(
+                    protocol=cfg["protocol"],
+                    base_url=cfg["base_url"],
+                    api_key=cfg["api_key"],
+                    model=cfg["model"],
+                    messages=messages,
+                    system_prompt=sys_prompt,
+                    temperature=0.4,
+                    extra=cfg.get("extra"),
+                    tools=read_tools,
+                ):
+                    if kind == "delta":
+                        step_text.append(str(val))
+                    elif kind == "tool_call" and isinstance(val, dict):
+                        step_calls.append(val)
+
+                if step_text:
+                    final_chunks.append("".join(step_text))
+                if not step_calls:
+                    break
+
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": "".join(step_text),
+                        "tool_calls": step_calls,
+                    }
+                )
+                for tc in step_calls:
+                    tc_id = str(tc.get("id") or new_ulid("tc"))
+                    tc_name = str(tc.get("name") or "")
+                    tc_args = tc.get("arguments") if isinstance(tc.get("arguments"), dict) else {}
+                    spec = TOOL_BY_NAME.get(tc_name)
+                    if spec and spec.mode == "write":
+                        res: dict[str, Any] = {
+                            "ok": False,
+                            "message": "微信端快捷问答暂不自动执行写入，请发 /todo 或 /记住。",
+                        }
+                    else:
+                        with factory() as tool_db:
+                            res, _evts = execute_personal_tool(tool_db, tc_name, tc_args)
+                    messages.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": tc_id,
+                            "name": tc_name,
+                            "content": json.dumps(res, ensure_ascii=False)[:4000],
+                        }
+                    )
+        except Exception as exc:
+            return f"⚠️ 助理响应异常：{str(exc)[:180]}"
+
+        answer = "\n".join(c.strip() for c in final_chunks if c.strip()).strip()
+        return f"🤖 {answer}" if answer else "🤖 暂时没有生成回复，请稍后重试。"
 
 
 wechat_clawbot = WeChatClawBotClient()

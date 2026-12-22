@@ -56,13 +56,14 @@ Modern productivity workflows are fragmented across a dozen disconnected apps an
 - **Obsidian Two-Way Sync & Web Clipper**: `watchdog` real-time sync with SHA-256 anti-loop protection and FTS5 full-text search; built-in **Preview / Split / Source** Markdown editor and one-click URL web clipper with AI summaries.
 - **Software Catalog & Utility Toolbox**: Secret-safe software metadata catalog (masked identifiers & password-vault URIs only); pinnable sidebar toolbox with Weather, Multi-language Translator, Scientific Calculator, and QR Code generator.
 
-### 2. Multi-Model AI Chat & Unified LLM Governance
+### 2. Native Personal Assistant Agent, 3-Tier Memory, MCP & LLM Governance
 
-<img src="https://hyperman.space/assets/screenshot-chat-en.png" alt="Multi-Model AI Chat" width="100%" />
+<img src="https://hyperman.space/assets/screenshot-chat-en.png" alt="Personal Assistant Agent & Multi-Model Chat" width="100%" />
 
-- **6 Major Providers + Custom Endpoints**: Pre-configured for **DeepSeek, Zhipu GLM, Qwen, OpenAI, Google Gemini, and Anthropic Claude**, plus unlimited custom APIs (**Ollama / LM Studio / OpenRouter / OneAPI**) with one-click model discovery.
-- **3 Native Protocols & Automatic Failover**: Native streaming support for `openai_compatible`, `anthropic`, and `gemini` with automatic system-proxy detection (direct bypass for `127.0.0.1`). Automatically cools down failing models and fails over seamlessly.
-- **Rich Chat & Cost Governance**: Real-time SSE streaming, collapsible reasoning blocks, **mid-conversation cross-provider model switching**, editable persona bots (K12 Tutor / Investment Advisor / Wellness Coach), context compaction, per-feature model routing, token analytics, and monthly budget alerts.
+- **Native Personal Agent (Built-in Local Tools + Interactive Write Confirmation)**: Multi-protocol streaming Tool Calling across OpenAI-compatible, Anthropic, and Gemini APIs — directly query & create Todos, Reminders, Inbox, Obsidian notes, Investing holdings/watchlists/plans/flashes, Daily Briefs, Software catalog, Business/CRM, Costs, K12 mistakes, and dispatch local Coding Agents. **Every write action asks for confirmation by default** (with per-thread auto-approve toggle and per-tool enable/disable).
+- **3-Tier Personal Memory Engine**: Short-term auto-compaction, medium-term episodic summaries (plus nightly digest), and long-term profile/preference/rule memory with **two-way Obsidian `Hyperman/Memory.md` sync** and **FTS5 + Embedding RRF hybrid semantic search**.
+- **Standard MCP Client & Multimodal Image Chat**: Attach external `stdio` or `Streamable HTTP` MCP servers (secrets isolated in a `0600` file); upload or paste up to 4 screenshots directly in Chat across all 3 LLM protocols.
+- **6 Major Providers + Auto-Failover**: Pre-configured for **DeepSeek, Zhipu GLM, Qwen, OpenAI, Google Gemini, and Anthropic Claude** plus custom/Ollama endpoints, mid-conversation switching, automatic plain-chat fallback for non-tool models, and budget tracking.
 
 ### 3. Local Coding Agent Command Center
 

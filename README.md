@@ -56,13 +56,14 @@
 - **Obsidian 双向同步与网页剪藏**：`watchdog` 毫秒监听 + SHA-256 防环保护 + FTS5 全文检索；内置 **预览 / 分屏 / 源码** 三模式 Markdown 编辑器，支持网页 URL 一键剪藏正文与 AI 要点摘要。
 - **常用软件库与实用工具箱**：软件库内置敏感凭证正则拦截（仅存脱敏标识与密码库 URI）；工具箱内置天气、多语翻译、科学计算器、二维码生成等小组件，可自由钉选至侧栏。
 
-### 2. AI 多模型对话与统一大模型治理
+### 2. 原生个人助理智能体、三层记忆、MCP 与多模型治理
 
-<img src="https://hyperman.space/assets/screenshot-chat.png" alt="AI 多模型对话" width="100%" />
+<img src="https://hyperman.space/assets/screenshot-chat.png" alt="AI 多模型对话与个人助理智能体" width="100%" />
 
-- **六大厂商 + 自定义 API**：预置 **DeepSeek、智谱 GLM、通义千问 (Qwen)、OpenAI、Google Gemini、Anthropic Claude**，支持无限添加 **Ollama / LM Studio / OpenRouter / OneAPI** 等兼容端点与一键拉取模型列表。
-- **三大原生协议与自动故障切换（Failover）**：原生支持 `openai_compatible`、`anthropic`、与 `gemini` 流式协议，自动适配系统代理（本机 `127.0.0.1` 强制直连）；主模型超时或报错时自动冷却并无缝切换备用模型。
-- **深度对话体验与精细成本监控**：SSE 流式输出、深度思考过程折叠、**同会话跨厂商热切模型**、可编辑角色 Bot（K12 老师 / 投资顾问 / 心理导师）、长上下文压缩；支持按业务场景独立指定模型、统计 Token 消耗与月度预算预警。
+- **原生个人助理智能体（全站本地工具 + 写入二次确认）**：在 OpenAI / Anthropic / Gemini 三套原生协议上支持流式 Tool Calling，对话内可直接查/写待办、提醒、收件箱、Obsidian 笔记、投研持仓/观察池/交易计划/快讯、今日快报、常用软件、商业项目/人脉、成本账本、K12 错题并派发本地编码 Agent；**所有写入操作默认弹窗二次确认**，亦可按对话一键切换自动放行，并支持按工具单独启停。
+- **短期 / 中期 / 长期三层记忆中心**：长对话自动上下文压缩（短期）+ 对话压缩与每日定时自动沉淀情景摘要（中期）+ 个人画像/偏好/规则长期记忆（长期），支持 **Obsidian `Hyperman/Memory.md` 双向同步** 与 **FTS5 + Embedding 向量 RRF 混合语义检索**。
+- **标准 MCP Client 与多模态贴图对话**：内置轻量 MCP Client（支持 `stdio` 本地进程与 `Streamable HTTP` 远程服务，凭据隔离存于 `0600` 文件）；主对话支持上传或直接粘贴截图（最多 4 张），三协议原生多模态识图。
+- **六大厂商 + 自动故障切换（Failover）**：预置 **DeepSeek、智谱 GLM、通义千问 (Qwen)、OpenAI、Google Gemini、Anthropic Claude** 与无限自定义/Ollama 端点；支持同会话热切模型、角色 Bot、不支持工具模型自动无工具降级及 Token/月度预算监控。
 
 ### 3. 本机四大开发 Agent 指挥台
 

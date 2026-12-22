@@ -51,6 +51,26 @@ def init_database(db_path: Path | None = None) -> Engine:
             conn.execute(
                 text("ALTER TABLE chat_conversations ADD COLUMN summary_until_msg_id VARCHAR(64)")
             )
+        if "agent_enabled" not in chat_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE chat_conversations "
+                    "ADD COLUMN agent_enabled INTEGER NOT NULL DEFAULT 1"
+                )
+            )
+        if "auto_approve_writes" not in chat_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE chat_conversations "
+                    "ADD COLUMN auto_approve_writes INTEGER NOT NULL DEFAULT 0"
+                )
+            )
+
+        msg_cols = {
+            row[1] for row in conn.execute(text("PRAGMA table_info(chat_messages)")).fetchall()
+        }
+        if "tool_calls_json" not in msg_cols:
+            conn.execute(text("ALTER TABLE chat_messages ADD COLUMN tool_calls_json TEXT"))
 
         conn.execute(
             text(
@@ -60,6 +80,32 @@ def init_database(db_path: Path | None = None) -> Engine:
                     title,
                     tags,
                     body,
+                    tokenize='unicode61'
+                );
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+                    memory_id UNINDEXED,
+                    category,
+                    content,
+                    tags,
+                    tokenize='unicode61'
+                );
+                """
+            )
+        )
+        conn.execute(
+            text(
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS episode_fts USING fts5(
+                    episode_id UNINDEXED,
+                    title,
+                    summary,
+                    tags,
                     tokenize='unicode61'
                 );
                 """
@@ -108,3 +154,55 @@ def upsert_obsidian_fts(db: Session, doc_id: str, title: str, tags: list[str], b
 
 def delete_obsidian_fts(db: Session, doc_id: str) -> None:
     db.execute(text("DELETE FROM obsidian_fts WHERE doc_id = :doc_id"), {"doc_id": doc_id})
+
+
+def upsert_memory_fts(
+    db: Session,
+    memory_id: str,
+    category: str,
+    content: str,
+    tags: list[str],
+) -> None:
+    db.execute(text("DELETE FROM memory_fts WHERE memory_id = :mid"), {"mid": memory_id})
+    db.execute(
+        text(
+            "INSERT INTO memory_fts (memory_id, category, content, tags) "
+            "VALUES (:mid, :cat, :content, :tags)"
+        ),
+        {
+            "mid": memory_id,
+            "cat": category,
+            "content": content,
+            "tags": " ".join(tags),
+        },
+    )
+
+
+def delete_memory_fts(db: Session, memory_id: str) -> None:
+    db.execute(text("DELETE FROM memory_fts WHERE memory_id = :mid"), {"mid": memory_id})
+
+
+def upsert_episode_fts(
+    db: Session,
+    episode_id: str,
+    title: str,
+    summary: str,
+    tags: list[str],
+) -> None:
+    db.execute(text("DELETE FROM episode_fts WHERE episode_id = :eid"), {"eid": episode_id})
+    db.execute(
+        text(
+            "INSERT INTO episode_fts (episode_id, title, summary, tags) "
+            "VALUES (:eid, :title, :summary, :tags)"
+        ),
+        {
+            "eid": episode_id,
+            "title": title,
+            "summary": summary,
+            "tags": " ".join(tags),
+        },
+    )
+
+
+def delete_episode_fts(db: Session, episode_id: str) -> None:
+    db.execute(text("DELETE FROM episode_fts WHERE episode_id = :eid"), {"eid": episode_id})

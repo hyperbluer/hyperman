@@ -10,32 +10,41 @@ import {
   Eraser,
   GraduationCap,
   HeartHandshake,
+  ImagePlus,
   Inbox,
   MessageSquare,
   Minimize2,
   PanelLeft,
   Pencil,
   Pin,
+  Plug,
   Plus,
   RotateCcw,
   Save,
   Send,
   Settings,
+  ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
   TrendingUp,
   User,
+  Wrench,
   X,
 } from "lucide-react";
 import { MarkdownContent } from "@/features/chat/MarkdownContent";
+import { MemoryDrawer } from "@/features/chat/MemoryDrawer";
+import { ToolsMcpDrawer } from "@/features/chat/ToolsMcpDrawer";
 import { api, streamChatTurn } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type {
   ChatBotPreset,
   ChatConversation,
+  ChatImageInput,
   ChatMessage,
+  ChatToolCallRecord,
   LlmProvider,
   ModuleId,
 } from "@/lib/types";
@@ -72,12 +81,25 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
     typeof window !== "undefined" ? window.innerWidth >= 768 : true
   );
   const [showParams, setShowParams] = useState(false);
+  const [showMemoryDrawer, setShowMemoryDrawer] = useState(false);
+  const [showToolsDrawer, setShowToolsDrawer] = useState(false);
+  const [pendingImages, setPendingImages] = useState<
+    Array<ChatImageInput & { previewUrl: string }>
+  >([]);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [temperature, setTemperature] = useState(0.7);
+  const [agentEnabled, setAgentEnabled] = useState(true);
+  const [autoApproveWrites, setAutoApproveWrites] = useState(false);
 
   const [streaming, setStreaming] = useState(false);
   const [streamingContent, setStreamingContent] = useState("");
   const [streamingReasoning, setStreamingReasoning] = useState("");
+  const [streamingTools, setStreamingTools] = useState<ChatToolCallRecord[]>([]);
+  const [pendingApproval, setPendingApproval] = useState<
+    (ChatToolCallRecord & { approval_id: string }) | null
+  >(null);
+  const [resolvingApproval, setResolvingApproval] = useState(false);
   const [streamingModelLabel, setStreamingModelLabel] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -170,6 +192,8 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
         if (conv) {
           setSystemPrompt(conv.system_prompt || "");
           setTemperature(conv.temperature ?? 0.7);
+          setAgentEnabled(conv.agent_enabled ?? true);
+          setAutoApproveWrites(conv.auto_approve_writes ?? false);
           if (conv.provider_id && enabledProviders.some((p) => p.id === conv.provider_id)) {
             setSelectedProviderId(conv.provider_id);
             if (conv.model) setSelectedModel(conv.model);
@@ -187,7 +211,14 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages.length, streamingContent, streamingReasoning, scrollToBottom]);
+  }, [
+    messages.length,
+    streamingContent,
+    streamingReasoning,
+    streamingTools.length,
+    pendingApproval?.approval_id,
+    scrollToBottom,
+  ]);
 
   const handleModelSelectionChange = async (encoded: string) => {
     const [provId, ...modelParts] = encoded.split("::");
@@ -216,12 +247,16 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
         model: selectedModel || null,
         system_prompt: null,
         temperature: 0.7,
+        agent_enabled: agentEnabled,
+        auto_approve_writes: false,
       });
       setConversations((prev) => [created, ...prev]);
       setActiveConvId(created.id);
       setActiveBotId(null);
       setSystemPrompt("");
       setTemperature(0.7);
+      setAgentEnabled(created.agent_enabled ?? true);
+      setAutoApproveWrites(created.auto_approve_writes ?? false);
       setMessages([]);
       setNotice(null);
     } catch (err) {
@@ -332,7 +367,9 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
 
   const handleSend = async (overrideContent?: string, regenerate = false) => {
     const prompt = (overrideContent ?? input).trim();
-    if ((!prompt && !regenerate) || streaming) return;
+    const attachedImages = regenerate ? [] : pendingImages;
+    if ((!prompt && attachedImages.length === 0 && !regenerate) || streaming) return;
+    const effectivePrompt = prompt || tx("请分析这张图片。", "Please analyze this image.");
 
     if (enabledProviders.length === 0) {
       setNotice(t("chat.unconfiguredDesc"));
@@ -342,7 +379,7 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
     let targetConvId = activeConvId;
     if (!targetConvId) {
       const created = await api.createChatConversation({
-        title: prompt.slice(0, 32) || t("chat.newChat"),
+        title: effectivePrompt.slice(0, 32) || t("chat.newChat"),
         provider_id: selectedProviderId || null,
         model: selectedModel || null,
         system_prompt: systemPrompt.trim() || null,
@@ -358,11 +395,14 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
 
     if (!regenerate) {
       setInput("");
+      setPendingImages([]);
       const optimisticUser: ChatMessage = {
         id: `temp_user_${Date.now()}`,
         conversation_id: targetConvId,
         role: "user",
-        content: prompt,
+        content:
+          effectivePrompt +
+          (attachedImages.length > 0 ? `\n[附带 ${attachedImages.length} 张图片]` : ""),
         reasoning_content: null,
         provider_id: null,
         provider_name: null,
@@ -383,6 +423,8 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
     setStreaming(true);
     setStreamingContent("");
     setStreamingReasoning("");
+    setStreamingTools([]);
+    setPendingApproval(null);
     setStreamingModelLabel(`${activeProv.name} · ${targetModel}`);
 
     const controller = new AbortController();
@@ -392,17 +434,35 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
       await streamChatTurn(
         targetConvId,
         {
-          content: prompt || "continue",
+          content: effectivePrompt || "continue",
           provider_id: activeProv.id,
           model: targetModel,
           system_prompt: systemPrompt,
           temperature,
           regenerate,
+          agent_enabled: agentEnabled,
+          auto_approve_writes: autoApproveWrites,
+          images: attachedImages.map((img) => ({
+            data_base64: img.data_base64,
+            mime_type: img.mime_type,
+            name: img.name,
+          })),
         },
         {
           onMeta: (meta) => {
             setStreamingModelLabel(`${meta.provider_name} · ${meta.model}`);
-            if (meta.failover_from) {
+            if (typeof meta.agent_enabled === "boolean") setAgentEnabled(meta.agent_enabled);
+            if (typeof meta.auto_approve_writes === "boolean") {
+              setAutoApproveWrites(meta.auto_approve_writes);
+            }
+            if (meta.tools_fallback) {
+              setNotice(
+                tx(
+                  `当前模型 ${meta.model} 暂不支持工具调用，已自动降级为纯对话回复。`,
+                  `Model ${meta.model} does not support tool calling; fell back to plain chat.`
+                )
+              );
+            } else if (meta.failover_from) {
               setNotice(
                 tx(
                   `主模型 ${meta.failover_from} 超时或异常，已自动切换至 ${meta.provider_name} / ${meta.model}`,
@@ -449,13 +509,55 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
           onDelta: (chunk) => {
             setStreamingContent((prev) => prev + chunk);
           },
+          onToolCall: (tc) => {
+            setStreamingTools((prev) => {
+              const idx = prev.findIndex((item) => item.id === tc.id);
+              if (idx >= 0) {
+                const next = [...prev];
+                next[idx] = { ...next[idx], ...tc };
+                return next;
+              }
+              return [...prev, tc];
+            });
+          },
+          onToolApprovalRequired: (tc) => {
+            setPendingApproval(tc);
+            setStreamingTools((prev) => {
+              const idx = prev.findIndex((item) => item.id === tc.id);
+              const updated: ChatToolCallRecord = {
+                ...tc,
+                status: "awaiting_approval",
+              };
+              if (idx >= 0) {
+                const next = [...prev];
+                next[idx] = updated;
+                return next;
+              }
+              return [...prev, updated];
+            });
+          },
+          onToolResult: (tc) => {
+            setPendingApproval((cur) => (cur && cur.id === tc.id ? null : cur));
+            setStreamingTools((prev) => {
+              const idx = prev.findIndex((item) => item.id === tc.id);
+              if (idx >= 0) {
+                const next = [...prev];
+                next[idx] = tc;
+                return next;
+              }
+              return [...prev, tc];
+            });
+          },
           onDone: (savedMsg) => {
             setMessages((prev) => [...prev, savedMsg]);
             setStreamingContent("");
             setStreamingReasoning("");
+            setStreamingTools([]);
+            setPendingApproval(null);
           },
           onError: (errMsg) => {
             setNotice(errMsg);
+            setPendingApproval(null);
           },
         },
         controller.signal
@@ -479,8 +581,99 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
       setStreaming(false);
       setStreamingContent("");
       setStreamingReasoning("");
+      setStreamingTools([]);
+      setPendingApproval(null);
     }
   };
+
+  const handleToggleAgentMode = async () => {
+    const next = !agentEnabled;
+    setAgentEnabled(next);
+    if (activeConvId) {
+      try {
+        const updated = await api.updateChatConversation(activeConvId, { agent_enabled: next });
+        setConversations((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleToggleAutoApproveWrites = async () => {
+    const next = !autoApproveWrites;
+    setAutoApproveWrites(next);
+    if (activeConvId) {
+      try {
+        const updated = await api.updateChatConversation(activeConvId, {
+          auto_approve_writes: next,
+        });
+        setConversations((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const handleResolveApproval = async (
+    decision: "approve" | "reject",
+    enableAutoApprove = false
+  ) => {
+    if (!pendingApproval || !activeConvId || resolvingApproval) return;
+    setResolvingApproval(true);
+    try {
+      const res = await api.resolveChatToolApproval(activeConvId, pendingApproval.approval_id, {
+        decision,
+        auto_approve_writes: enableAutoApprove,
+      });
+      if (res.auto_approve_writes) {
+        setAutoApproveWrites(true);
+        setConversations((prev) =>
+          prev.map((c) => (c.id === activeConvId ? { ...c, auto_approve_writes: true } : c))
+        );
+      }
+      setPendingApproval(null);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResolvingApproval(false);
+    }
+  };
+
+  const handleAttachImageFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
+      if (!list.length) return;
+      for (const file of list) {
+        if (file.size > 6 * 1024 * 1024) {
+          setNotice(tx("单张图片请小于 6MB", "Each image must be under 6MB"));
+          continue;
+        }
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(new Error("Read image failed"));
+          reader.readAsDataURL(file);
+        }).catch(() => "");
+        if (!dataUrl) continue;
+        const commaIdx = dataUrl.indexOf(",");
+        const b64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
+        setPendingImages((prev) =>
+          prev.length >= 4
+            ? prev
+            : [
+                ...prev,
+                {
+                  data_base64: b64,
+                  mime_type: file.type || "image/png",
+                  name: file.name || "image.png",
+                  previewUrl: dataUrl,
+                },
+              ]
+        );
+      }
+    },
+    [tx]
+  );
 
   const handleStop = () => {
     abortRef.current?.abort();
@@ -849,6 +1042,77 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
           <div className="flex items-center gap-1.5 text-xs">
             <button
               type="button"
+              disabled={streaming}
+              onClick={() => void handleToggleAgentMode()}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition disabled:opacity-50 ${
+                agentEnabled
+                  ? "border-emerald-500/45 bg-emerald-500/15 text-emerald-300"
+                  : "border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700"
+              }`}
+              title={tx(
+                "开启后 AI 可调用待办、提醒、收件箱、Obsidian、投研和错题本工具",
+                "Allow AI to call local Todos, Reminders, Inbox, Obsidian, Investing & Study tools"
+              )}
+            >
+              <Wrench className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                {agentEnabled ? tx("智能体", "Agent") : tx("纯对话", "Chat")}
+              </span>
+            </button>
+            {agentEnabled && (
+              <button
+                type="button"
+                disabled={streaming}
+                onClick={() => void handleToggleAutoApproveWrites()}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition disabled:opacity-50 ${
+                  autoApproveWrites
+                    ? "border-amber-500/45 bg-amber-500/15 text-amber-300"
+                    : "border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
+                }`}
+                title={
+                  autoApproveWrites
+                    ? tx(
+                        "当前对话已开启「自动确认写入」：AI 写入待办/提醒/笔记时直接执行",
+                        "Auto-approve writes ON for this conversation"
+                      )
+                    : tx(
+                        "当前对话为「写入需二次确认」：AI 执行写入工具前会弹出确认按钮",
+                        "Write confirmation required (click to toggle auto-approve for this conversation)"
+                      )
+                }
+              >
+                {autoApproveWrites ? (
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                )}
+                <span className="hidden lg:inline">
+                  {autoApproveWrites
+                    ? tx("自动确认写入", "Auto-Approve")
+                    : tx("写入二次确认", "Confirm Writes")}
+                </span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowToolsDrawer(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:border-emerald-500/40 hover:text-emerald-300"
+              title={tx("查看工具清单、按工具启停或挂载外部 MCP 服务", "Manage Agent Tools & External MCP Servers")}
+            >
+              <Plug className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="hidden lg:inline">{tx("工具/MCP", "Tools/MCP")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowMemoryDrawer(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:border-indigo-500/40 hover:text-indigo-300"
+              title={tx("管理长期个人记忆并同步至 Obsidian", "Manage Long-Term Memory & Obsidian Sync")}
+            >
+              <Brain className="h-3.5 w-3.5 text-indigo-400" />
+              <span className="hidden sm:inline">{tx("记忆", "Memory")}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowParams((v) => !v)}
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
                 showParams
@@ -961,6 +1225,27 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
                 }}
                 className="w-full accent-indigo-500"
               />
+              <div className="mt-2.5 space-y-1.5 border-t border-slate-800 pt-2">
+                <label className="flex cursor-pointer items-center justify-between gap-2 text-[11px] text-slate-300">
+                  <span>{tx("启用个人助理工具 (Agent)", "Enable Personal Agent Tools")}</span>
+                  <input
+                    type="checkbox"
+                    checked={agentEnabled}
+                    onChange={() => void handleToggleAgentMode()}
+                    className="h-3.5 w-3.5 accent-indigo-500"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-2 text-[11px] text-slate-300">
+                  <span>{tx("本对话自动确认写入操作", "Auto-approve write actions")}</span>
+                  <input
+                    type="checkbox"
+                    disabled={!agentEnabled}
+                    checked={autoApproveWrites}
+                    onChange={() => void handleToggleAutoApproveWrites()}
+                    className="h-3.5 w-3.5 accent-amber-500 disabled:opacity-40"
+                  />
+                </label>
+              </div>
             </label>
           </div>
         )}
@@ -1170,6 +1455,9 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
                       {!isUser && m.reasoning_content && (
                         <ReasoningBlock text={m.reasoning_content} label={t("chat.thinking")} />
                       )}
+                      {!isUser && m.tool_calls && m.tool_calls.length > 0 && (
+                        <ToolCallsBlock calls={m.tool_calls} tx={tx} />
+                      )}
                       {isUser ? (
                         <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed">
                           {m.content}
@@ -1260,6 +1548,54 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
                         defaultOpen
                       />
                     )}
+                    {streamingTools.length > 0 && (
+                      <ToolCallsBlock calls={streamingTools} tx={tx} defaultOpen />
+                    )}
+                    {pendingApproval && (
+                      <div className="space-y-2 rounded-xl border border-amber-500/50 bg-amber-500/10 p-3 text-xs text-amber-100">
+                        <div className="flex items-center gap-1.5 font-medium text-amber-300">
+                          <ShieldAlert className="h-4 w-4 shrink-0" />
+                          <span>
+                            {tx(
+                              `写入操作需二次确认：${pendingApproval.label || pendingApproval.name}`,
+                              `Write Confirmation Required: ${pendingApproval.label || pendingApproval.name}`
+                            )}
+                          </span>
+                        </div>
+                        <pre className="max-h-36 overflow-auto rounded-lg border border-amber-500/25 bg-slate-950/70 p-2 font-mono text-[11px] text-slate-200">
+                          {JSON.stringify(pendingApproval.arguments || {}, null, 2)}
+                        </pre>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={resolvingApproval}
+                            onClick={() => void handleResolveApproval("approve", false)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            {tx("确认执行", "Approve")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={resolvingApproval}
+                            onClick={() => void handleResolveApproval("approve", true)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-amber-500/50 bg-amber-500/20 px-3 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            {tx("确认且本对话自动确认", "Approve & Auto-Approve Thread")}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={resolvingApproval}
+                            onClick={() => void handleResolveApproval("reject", false)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-[11px] font-medium text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            {tx("拒绝", "Reject")}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {streamingContent && <MarkdownContent content={streamingContent} />}
                   </div>
                 </div>
@@ -1271,11 +1607,66 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
 
         {/* Bottom Input Bar */}
         <div className="border-t border-slate-800/80 bg-slate-950/55 p-3">
+          {pendingImages.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              {pendingImages.map((img, i) => (
+                <div
+                  key={`${img.name || "img"}-${i}`}
+                  className="relative h-14 w-14 overflow-hidden rounded-lg border border-slate-700 bg-slate-900"
+                >
+                  <img
+                    src={img.previewUrl}
+                    alt={img.name || "attachment"}
+                    className="h-full w-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPendingImages((prev) => prev.filter((_, idx) => idx !== i))
+                    }
+                    className="absolute right-0.5 top-0.5 rounded-full bg-slate-950/80 p-0.5 text-slate-200 hover:bg-rose-600"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="flex items-end gap-2">
+            <input
+              ref={imageInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void handleAttachImageFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <button
+              type="button"
+              disabled={streaming || pendingImages.length >= 4}
+              onClick={() => imageInputRef.current?.click()}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-300 hover:border-indigo-500/50 hover:text-indigo-300 disabled:opacity-45"
+              title={tx("上传图片（也支持直接粘贴截图，最多 4 张）", "Attach images (or paste screenshot, max 4)")}
+            >
+              <ImagePlus className="h-4 w-4" />
+            </button>
             <textarea
               rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onPaste={(e) => {
+                const items = Array.from(e.clipboardData?.items || []);
+                const imgFiles = items
+                  .filter((it) => it.type.startsWith("image/"))
+                  .map((it) => it.getAsFile())
+                  .filter((f): f is File => f !== null);
+                if (imgFiles.length > 0) {
+                  void handleAttachImageFiles(imgFiles);
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
@@ -1297,7 +1688,9 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
             ) : (
               <button
                 type="button"
-                disabled={!input.trim() || enabledProviders.length === 0}
+                disabled={
+                  (!input.trim() && pendingImages.length === 0) || enabledProviders.length === 0
+                }
                 onClick={() => void handleSend()}
                 className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
               >
@@ -1462,6 +1855,13 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
           </form>
         </div>
       )}
+
+      <MemoryDrawer
+        open={showMemoryDrawer}
+        onClose={() => setShowMemoryDrawer(false)}
+        refreshSignal={refreshSignal}
+      />
+      <ToolsMcpDrawer open={showToolsDrawer} onClose={() => setShowToolsDrawer(false)} />
     </div>
   );
 }
@@ -1494,6 +1894,98 @@ function ReasoningBlock({
       {open && (
         <div className="mt-1.5 whitespace-pre-wrap break-words border-t border-slate-800/70 pt-1.5 leading-relaxed text-slate-400">
           {text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ToolCallsBlock({
+  calls,
+  tx,
+  defaultOpen = false,
+}: {
+  calls: ChatToolCallRecord[];
+  tx: (zh: string, en: string) => string;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 px-2.5 py-1.5 text-[11px] text-slate-300">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center gap-1.5 text-left font-medium text-slate-200"
+      >
+        <Wrench className="h-3.5 w-3.5 text-emerald-400" />
+        <span>
+          {tx(`调用了 ${calls.length} 个本地工具`, `Used ${calls.length} local tool(s)`)}
+        </span>
+        <span className="ml-1 truncate font-mono text-[10px] text-slate-400">
+          {calls.map((c) => c.label || c.name).join(" · ")}
+        </span>
+        {open ? (
+          <ChevronDown className="ml-auto h-3.5 w-3.5 shrink-0" />
+        ) : (
+          <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0" />
+        )}
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2 border-t border-slate-800/70 pt-2">
+          {calls.map((c) => {
+            const statusBadge =
+              c.status === "ok"
+                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                : c.status === "rejected"
+                  ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                  : c.status === "error"
+                    ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                    : c.status === "awaiting_approval"
+                      ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                      : "border-indigo-500/40 bg-indigo-500/15 text-indigo-300";
+            return (
+              <div
+                key={c.id}
+                className="space-y-1 rounded-lg border border-slate-800/80 bg-slate-950/60 p-2"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium text-slate-100">{c.label || c.name}</span>
+                  <span className="font-mono text-[10px] text-slate-500">{c.name}</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] border ${
+                      c.mode === "write"
+                        ? "border-amber-500/35 bg-amber-500/10 text-amber-300"
+                        : "border-slate-700 bg-slate-900 text-slate-400"
+                    }`}
+                  >
+                    {c.mode === "write" ? tx("写入", "write") : tx("只读", "read")}
+                  </span>
+                  <span className={`ml-auto rounded border px-1.5 py-0.5 text-[10px] ${statusBadge}`}>
+                    {c.status === "ok"
+                      ? tx("成功", "OK")
+                      : c.status === "rejected"
+                        ? tx("已拒绝", "Rejected")
+                        : c.status === "error"
+                          ? tx("失败", "Error")
+                          : c.status === "awaiting_approval"
+                            ? tx("待确认", "Awaiting Approval")
+                            : tx("执行中...", "Running...")}
+                    {typeof c.duration_ms === "number" ? ` · ${c.duration_ms}ms` : ""}
+                  </span>
+                </div>
+                {c.arguments && Object.keys(c.arguments).length > 0 && (
+                  <pre className="max-h-24 overflow-auto rounded bg-slate-900/80 p-1.5 font-mono text-[10px] text-slate-400">
+                    {JSON.stringify(c.arguments, null, 2)}
+                  </pre>
+                )}
+                {c.result && (
+                  <pre className="max-h-32 overflow-auto rounded bg-slate-900/60 p-1.5 font-mono text-[10px] text-slate-300">
+                    {JSON.stringify(c.result, null, 2)}
+                  </pre>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

@@ -24,6 +24,8 @@ from app.api import (
     inbox,
     investing,
     llm,
+    mcp,
+    memories,
     obsidian,
     reminders,
     search,
@@ -130,6 +132,8 @@ def create_app() -> FastAPI:
     app.include_router(agents.router)
     app.include_router(llm.router)
     app.include_router(chat.router)
+    app.include_router(memories.router)
+    app.include_router(mcp.router)
     app.include_router(study.router)
     app.include_router(study.pdf_router)
     app.include_router(software.router)

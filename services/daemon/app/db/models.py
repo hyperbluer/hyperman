@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
-from sqlalchemy import Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -304,6 +313,8 @@ class ChatConversation(Base):
     system_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
     temperature: Mapped[float] = mapped_column(Float, nullable=False, default=0.7)
     pinned: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    agent_enabled: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    auto_approve_writes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     context_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     summary_until_msg_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -320,6 +331,7 @@ class ChatMessage(Base):
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     reasoning_content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    tool_calls_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     provider_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     provider_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
     model: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -452,5 +464,91 @@ class StudyMistake(Base):
     review_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_review_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
     reminder_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+# --- v0.2.0 Models (Personal Assistant Agent Long-Term & Episodic Memory) ---
+
+
+class UserMemory(Base):
+    """Long-term personal memory (profile, preference, fact, rule) synced with Obsidian."""
+
+    __tablename__ = "user_memories"
+    __table_args__ = (
+        Index("ix_user_memories_category", "category"),
+        Index("ix_user_memories_pinned_importance", "pinned", "importance"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, default="fact")
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    tags_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    importance: Mapped[int] = mapped_column(Integer, nullable=False, default=3)
+    pinned: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    source_conv_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    access_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_accessed_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class MemoryEpisode(Base):
+    """Medium-term episodic memory summarizing decisions & context across sessions."""
+
+    __tablename__ = "memory_episodes"
+    __table_args__ = (
+        Index("ix_memory_episodes_period_date", "period_date"),
+        Index("ix_memory_episodes_source_conv", "source_conv_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    decisions_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    open_items_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    tags_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    source_conv_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    period_date: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class MemoryVector(Base):
+    """Lightweight float32 embedding store for hybrid FTS5 + semantic retrieval."""
+
+    __tablename__ = "memory_vectors"
+    __table_args__ = (
+        UniqueConstraint("entity_type", "entity_id", "model", name="uq_memory_vec_entity_model"),
+        Index("ix_memory_vectors_entity_type", "entity_type"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    entity_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    entity_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    model: Mapped[str] = mapped_column(String(128), nullable=False)
+    dim: Mapped[int] = mapped_column(Integer, nullable=False)
+    vector_blob: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class McpServer(Base):
+    """External Model Context Protocol (MCP) server registration (stdio or HTTP)."""
+
+    __tablename__ = "mcp_servers"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    slug: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    transport: Mapped[str] = mapped_column(String(16), nullable=False, default="stdio")
+    command: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    args_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    enabled: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    tool_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="write")
+    cached_tools_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    last_status: Mapped[str] = mapped_column(String(32), nullable=False, default="idle")
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(String(64), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(64), nullable=False)

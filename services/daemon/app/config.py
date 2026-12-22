@@ -28,7 +28,7 @@ def _default_web_dist_dir() -> Path:
 
 @dataclass
 class Settings:
-    version: str = "0.1.0"
+    version: str = "0.2.0"
     host: str = "0.0.0.0"
     port: int = 18790
     hyperman_home: Path = field(default_factory=lambda: Path.home() / ".hyperman")

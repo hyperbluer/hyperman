@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncGenerator
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -16,6 +18,13 @@ from sqlalchemy.orm import Session
 
 from app.api.auth import require_auth
 from app.api.ws import event_hub
+from app.core.agent_tools import (
+    TOOL_BY_NAME,
+    execute_personal_tool_async,
+    get_llm_tool_schemas,
+    get_public_tool_catalog,
+    tool_approval_broker,
+)
 from app.core.ids import new_ulid, utc_now_iso
 from app.core.llm_client import (
     complete_default_llm_json,
@@ -29,6 +38,16 @@ from app.core.llm_client import (
     resolve_default_llm_candidates,
     stream_llm_chat,
 )
+from app.core.mcp_client import (
+    execute_mcp_tool,
+    list_enabled_mcp_tool_specs,
+    parse_namespaced_mcp_tool,
+)
+from app.core.memory_engine import (
+    build_core_memory_prompt,
+    create_episode,
+    extract_memories_from_transcript,
+)
 from app.core.obsidian_sync import obsidian_sync
 from app.db.database import get_db, get_session_factory
 from app.db.models import ChatConversation, ChatMessage, LlmProvider, SystemSetting
@@ -41,9 +60,55 @@ from app.schemas import (
     ChatConversationUpdate,
     ChatMessageResponse,
     ChatStreamRequest,
+    ChatToolApprovalRequest,
+    ChatToolCallRecord,
+    ChatToolInfo,
+    ChatToolsConfigUpdate,
 )
 
 logger = logging.getLogger("hyperman.chat")
+
+_DISABLED_TOOLS_SETTING_KEY = "chat_disabled_tools"
+
+_MAX_AGENT_TOOL_STEPS = 6
+_TOOL_APPROVAL_TIMEOUT_S = 300.0
+_CN_WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+_TOOLS_UNSUPPORTED_RE = re.compile(
+    r"(does not support tools|not support tool|tools? (?:is |are )?not supported|"
+    r"tool[ _-]?use (?:is )?not supported|function calling (?:is )?not supported|"
+    r"not support function|unknown (?:field|parameter)[^\n]*tools|"
+    r"unrecognized request argument[^\n]*tools|invalid_request_error[^\n]*tools)",
+    re.IGNORECASE,
+)
+
+
+def _current_local_time_context() -> str:
+    now_local = datetime.now().astimezone()
+    weekday = _CN_WEEKDAYS[now_local.weekday()]
+    tz_label = now_local.strftime("%z")
+    if len(tz_label) == 5:
+        tz_label = f"UTC{tz_label[:3]}:{tz_label[3:]}"
+    return (
+        f"[当前本地时间] {now_local.strftime('%Y-%m-%d %H:%M')}（{weekday}，{tz_label}）。"
+        "计算「今天/明天/下周」等相对日期或提醒时间时，请严格以此时间为基准。"
+    )
+
+
+def _is_tools_unsupported_error(err_msg: str) -> bool:
+    return bool(_TOOLS_UNSUPPORTED_RE.search(err_msg or ""))
+
+
+_AGENT_SYSTEM_APPENDIX = (
+    "[Hyperman 个人助理工具能力]\n"
+    "你可以调用本地工具查询用户的待办、提醒、收件箱、Obsidian 笔记、"
+    "投研持仓/观察池/快讯、商业项目、常用软件、K12 错题、今日概览与三层个人记忆；\n"
+    "也可以在用户需要时执行写入操作：创建/完成待办、创建提醒、收入收件箱、写入 Obsidian 笔记、"
+    "维护长期记忆、添加投研持仓/观察池/交易计划/投研快讯、生成今日快报、添加常用软件、新建或更新商业项目。\n"
+    "- 涉及查询用户个人数据时，优先调用工具获取真实数据，不要臆造。\n"
+    "- 当用户明确要求「记住某偏好/规则/事实」时，调用 save_memory 沉淀到长期记忆。\n"
+    "- 涉及写入操作时，系统会按对话设置自动请求用户二次确认；"
+    "若用户拒绝某项写入，请礼貌尊重并告知已取消。"
+)
 
 _AUTO_COMPACT_MSG_THRESHOLD = 16
 _AUTO_COMPACT_TOKEN_THRESHOLD = 8000
@@ -335,6 +400,29 @@ async def _compact_conversation_history(
     db.commit()
     db.refresh(conv)
 
+    # Record compacted summary as a medium-term episodic memory
+    if new_summary and len(new_summary.strip()) >= 12:
+        try:
+            create_episode(
+                db,
+                title=f"对话摘要 · {conv.title[:80]}",
+                summary=new_summary.strip(),
+                tags=["chat_compact"],
+                source_conv_id=conv.id,
+            )
+        except Exception as exc:
+            logger.debug("Skipping episode recording during compact: %s", exc)
+
+    # Fire-and-forget background long-term memory extraction from compacted turns
+    if transcript_lines:
+        asyncio.create_task(
+            extract_memories_from_transcript(
+                conv_id=conv.id,
+                conv_title=conv.title,
+                transcript_text="\n\n".join(transcript_lines),
+            )
+        )
+
     return ChatCompactResponse(
         conversation_id=conv.id,
         compacted=True,
@@ -373,6 +461,8 @@ def _conv_to_response(db: Session, conv: ChatConversation) -> ChatConversationRe
         system_prompt=conv.system_prompt,
         temperature=conv.temperature,
         pinned=bool(conv.pinned),
+        agent_enabled=bool(getattr(conv, "agent_enabled", 1)),
+        auto_approve_writes=bool(getattr(conv, "auto_approve_writes", 0)),
         message_count=int(msg_count),
         last_message_preview=preview,
         context_summary=conv.context_summary,
@@ -384,12 +474,24 @@ def _conv_to_response(db: Session, conv: ChatConversation) -> ChatConversationRe
 
 
 def _msg_to_response(m: ChatMessage) -> ChatMessageResponse:
+    tool_calls: list[ChatToolCallRecord] = []
+    raw_tc = getattr(m, "tool_calls_json", None)
+    if raw_tc:
+        try:
+            parsed = json.loads(raw_tc)
+            if isinstance(parsed, list):
+                for item in parsed:
+                    if isinstance(item, dict) and item.get("name"):
+                        tool_calls.append(ChatToolCallRecord(**item))
+        except Exception:
+            tool_calls = []
     return ChatMessageResponse(
         id=m.id,
         conversation_id=m.conversation_id,
         role=m.role,
         content=m.content,
         reasoning_content=m.reasoning_content,
+        tool_calls=tool_calls,
         provider_id=m.provider_id,
         provider_name=m.provider_name,
         model=m.model,
@@ -409,6 +511,109 @@ def _pick_default_provider(db: Session) -> LlmProvider | None:
         .limit(1)
     )
     return prov
+
+
+def _load_disabled_tools(db: Session) -> set[str]:
+    row = db.get(SystemSetting, _DISABLED_TOOLS_SETTING_KEY)
+    if not row or not row.value:
+        return set()
+    try:
+        parsed = json.loads(row.value)
+        if isinstance(parsed, list):
+            return {str(x).strip() for x in parsed if str(x).strip()}
+    except json.JSONDecodeError:
+        pass
+    return set()
+
+
+def _save_disabled_tools(db: Session, disabled: list[str]) -> list[str]:
+    clean = sorted({str(x).strip() for x in disabled if str(x).strip()})
+    now = utc_now_iso()
+    encoded = json.dumps(clean, ensure_ascii=False)
+    row = db.get(SystemSetting, _DISABLED_TOOLS_SETTING_KEY)
+    if row:
+        row.value = encoded
+        row.updated_at = now
+    else:
+        db.add(SystemSetting(key=_DISABLED_TOOLS_SETTING_KEY, value=encoded, updated_at=now))
+    db.commit()
+    return clean
+
+
+@router.get("/tools", response_model=list[ChatToolInfo])
+def list_chat_tools(db: Session = Depends(get_db)) -> list[ChatToolInfo]:
+    disabled = _load_disabled_tools(db)
+    items: list[ChatToolInfo] = []
+    for item in get_public_tool_catalog():
+        items.append(
+            ChatToolInfo(
+                **item,
+                source="builtin",
+                enabled=item["name"] not in disabled,
+            )
+        )
+    for mcp_item in list_enabled_mcp_tool_specs(db):
+        items.append(
+            ChatToolInfo(
+                name=mcp_item["name"],
+                label=mcp_item["label"],
+                description=mcp_item["description"],
+                mode=mcp_item["mode"],
+                source=mcp_item["source"],
+                enabled=mcp_item["name"] not in disabled,
+            )
+        )
+    return items
+
+
+@router.put("/tools/config")
+async def update_chat_tools_config(
+    payload: ChatToolsConfigUpdate,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    saved = _save_disabled_tools(db, payload.disabled_tools)
+    await event_hub.broadcast("chat.updated", {"action": "tools_config_updated"})
+    return {"ok": True, "disabled_tools": saved}
+
+
+@router.post("/conversations/{conv_id}/tool-approvals/{approval_id}")
+async def resolve_tool_approval(
+    conv_id: str,
+    approval_id: str,
+    payload: ChatToolApprovalRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    conv = db.get(ChatConversation, conv_id)
+    if not conv:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
+
+    entry = tool_approval_broker.resolve(
+        approval_id,
+        conversation_id=conv_id,
+        decision=payload.decision,
+        auto_approve_writes=payload.auto_approve_writes,
+    )
+    if entry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Tool approval request not found or already resolved",
+        )
+
+    if payload.decision == "approve" and payload.auto_approve_writes:
+        conv.auto_approve_writes = 1
+        conv.updated_at = utc_now_iso()
+        db.commit()
+        await event_hub.broadcast(
+            "chat.updated",
+            {"action": "updated", "id": conv_id, "auto_approve_writes": True},
+        )
+
+    return {
+        "ok": True,
+        "approval_id": approval_id,
+        "decision": payload.decision,
+        "auto_approve_writes": bool(conv.auto_approve_writes),
+    }
 
 
 @router.get("/conversations", response_model=list[ChatConversationResponse])
@@ -453,6 +658,8 @@ async def create_conversation(
         system_prompt=payload.system_prompt,
         temperature=payload.temperature,
         pinned=0,
+        agent_enabled=1 if payload.agent_enabled else 0,
+        auto_approve_writes=1 if payload.auto_approve_writes else 0,
         created_at=now,
         updated_at=now,
     )
@@ -485,6 +692,10 @@ async def update_conversation(
         conv.temperature = payload.temperature
     if payload.pinned is not None:
         conv.pinned = 1 if payload.pinned else 0
+    if payload.agent_enabled is not None:
+        conv.agent_enabled = 1 if payload.agent_enabled else 0
+    if payload.auto_approve_writes is not None:
+        conv.auto_approve_writes = 1 if payload.auto_approve_writes else 0
 
     conv.updated_at = utc_now_iso()
     db.commit()
@@ -577,6 +788,16 @@ async def stream_chat_turn(
     system_prompt = (
         payload.system_prompt if payload.system_prompt is not None else conv.system_prompt
     )
+    effective_agent_enabled = (
+        bool(payload.agent_enabled)
+        if payload.agent_enabled is not None
+        else bool(getattr(conv, "agent_enabled", 1))
+    )
+    effective_auto_approve = (
+        bool(payload.auto_approve_writes)
+        if payload.auto_approve_writes is not None
+        else bool(getattr(conv, "auto_approve_writes", 0))
+    )
 
     now = utc_now_iso()
     # Update conversation's active model/provider binding
@@ -586,6 +807,10 @@ async def stream_chat_turn(
         conv.temperature = temperature
     if payload.system_prompt is not None:
         conv.system_prompt = system_prompt
+    if payload.agent_enabled is not None:
+        conv.agent_enabled = 1 if effective_agent_enabled else 0
+    if payload.auto_approve_writes is not None:
+        conv.auto_approve_writes = 1 if effective_auto_approve else 0
 
     # Load existing history before appending new user turn
     existing_msgs = db.scalars(
@@ -599,11 +824,12 @@ async def stream_chat_turn(
         existing_msgs = existing_msgs[:-1]
         user_msg = existing_msgs[-1] if existing_msgs and existing_msgs[-1].role == "user" else None
     else:
+        img_suffix = f"\n[附带 {len(payload.images)} 张图片]" if payload.images else ""
         user_msg = ChatMessage(
             id=new_ulid("msg"),
             conversation_id=conv_id,
             role="user",
-            content=payload.content.strip(),
+            content=payload.content.strip() + img_suffix,
             created_at=now,
         )
         db.add(user_msg)
@@ -630,12 +856,38 @@ async def stream_chat_turn(
         auto_compacted = compact_res.compacted
         uncompacted_rows = _uncompacted_messages(db, conv)
 
-    history_payload = [
+    history_payload: list[dict[str, Any]] = [
         {"role": m.role, "content": m.content}
         for m in uncompacted_rows[-30:]
         if m.role in {"user", "assistant"}
     ]
+    if payload.images and history_payload and history_payload[-1]["role"] == "user":
+        history_payload[-1]["images"] = [
+            {
+                "data_base64": img.data_base64,
+                "mime_type": img.mime_type,
+            }
+            for img in payload.images[:4]
+        ]
+
+    disabled_tools = _load_disabled_tools(db)
+    mcp_tool_specs = [
+        s for s in list_enabled_mcp_tool_specs(db) if s["name"] not in disabled_tools
+    ]
+    mcp_tool_by_name = {s["name"]: s for s in mcp_tool_specs}
+
     effective_system_prompt = (system_prompt or "").strip()
+    if effective_agent_enabled:
+        time_ctx = _current_local_time_context()
+        agent_block = f"{time_ctx}\n\n{_AGENT_SYSTEM_APPENDIX}"
+        effective_system_prompt = (
+            f"{effective_system_prompt}\n\n{agent_block}"
+            if effective_system_prompt
+            else agent_block
+        )
+        core_memory_block = build_core_memory_prompt(db)
+        if core_memory_block:
+            effective_system_prompt = f"{effective_system_prompt}\n\n{core_memory_block}"
     if conv.context_summary and conv.context_summary.strip():
         summary_block = (
             "[历史对话压缩摘要 — 以下是更早轮次的核心脉络，请保持上下文连贯并优先遵循最新消息]\n"
@@ -647,6 +899,18 @@ async def stream_chat_turn(
             else summary_block
         )
     effective_system_prompt_opt = effective_system_prompt or None
+    if effective_agent_enabled:
+        merged_schemas = get_llm_tool_schemas(disabled_tools) + [
+            {
+                "name": s["name"],
+                "description": s["description"],
+                "parameters": s["parameters"],
+            }
+            for s in mcp_tool_specs
+        ]
+        tool_schemas: list[dict[str, Any]] | None = merged_schemas or None
+    else:
+        tool_schemas = None
     estimated_context_tokens = _estimate_conv_context_tokens(conv, uncompacted_rows)
     active_context_summary = conv.context_summary
 
@@ -692,12 +956,14 @@ async def stream_chat_turn(
         started = time.perf_counter()
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
+        recorded_tool_calls: list[dict[str, Any]] = []
         prompt_tokens = 0
         completion_tokens = 0
         assistant_id = new_ulid("msg")
         active_cand = chat_candidates[0]
         primary_label = f"{primary_candidate['provider_name']}/{primary_candidate['model']}"
         failover_from: str | None = None
+        auto_approve_runtime = effective_auto_approve
 
         yield _sse_event(
             "meta",
@@ -709,141 +975,349 @@ async def stream_chat_turn(
                 "provider_id": active_cand["provider_id"],
                 "provider_name": active_cand["provider_name"],
                 "model": active_cand["model"],
+                "agent_enabled": effective_agent_enabled,
+                "auto_approve_writes": auto_approve_runtime,
                 "auto_compacted": auto_compacted,
                 "estimated_context_tokens": estimated_context_tokens,
                 "context_summary": active_context_summary,
             },
         )
 
+        loop_messages: list[dict[str, Any]] = list(history_payload)
         error_text: str | None = None
-        for idx, cand in enumerate(chat_candidates):
-            active_cand = cand
-            is_last = idx == len(chat_candidates) - 1
-            attempt_started = time.perf_counter()
-            emitted_any_output = False
-            aiter = stream_llm_chat(
-                protocol=cand["protocol"],
-                base_url=cand["base_url"],
-                api_key=cand["api_key"],
-                model=cand["model"],
-                messages=history_payload,
-                system_prompt=effective_system_prompt_opt,
-                temperature=temperature,
-                extra=cand.get("extra"),
-            ).__aiter__()
+        active_tool_schemas = tool_schemas
+        tools_fallback_used = False
+        max_steps = _MAX_AGENT_TOOL_STEPS if effective_agent_enabled else 1
 
-            try:
-                while True:
-                    try:
-                        if not emitted_any_output and not is_last:
-                            kind, val = await asyncio.wait_for(
-                                aiter.__anext__(), timeout=first_token_timeout
-                            )
-                        else:
-                            kind, val = await aiter.__anext__()
-                    except StopAsyncIteration:
-                        break
-                    except TimeoutError as exc:
-                        timeout_s = int(first_token_timeout)
-                        raise TimeoutError(
-                            f"模型 {cand['model']} 首字响应超时（超过 {timeout_s} 秒）"
-                        ) from exc
+        for step_idx in range(max_steps):
+            step_candidates = chat_candidates if step_idx == 0 else [active_cand]
+            step_content_parts: list[str] = []
+            step_tool_calls: list[dict[str, Any]] = []
 
-                    if kind == "reasoning":
-                        emitted_any_output = True
-                        text = str(val)
-                        reasoning_parts.append(text)
-                        yield _sse_event("reasoning", {"text": text})
-                    elif kind == "delta":
-                        emitted_any_output = True
-                        text = str(val)
-                        content_parts.append(text)
-                        yield _sse_event("delta", {"text": text})
-                    elif kind == "usage" and isinstance(val, dict):
-                        prompt_tokens = int(val.get("prompt_tokens") or prompt_tokens)
-                        completion_tokens = int(val.get("completion_tokens") or completion_tokens)
+            idx = 0
+            while idx < len(step_candidates):
+                cand = step_candidates[idx]
+                active_cand = cand
+                is_last = idx == len(step_candidates) - 1
+                attempt_started = time.perf_counter()
+                emitted_any_output = False
+                aiter = stream_llm_chat(
+                    protocol=cand["protocol"],
+                    base_url=cand["base_url"],
+                    api_key=cand["api_key"],
+                    model=cand["model"],
+                    messages=loop_messages,
+                    system_prompt=effective_system_prompt_opt,
+                    temperature=temperature,
+                    extra=cand.get("extra"),
+                    tools=active_tool_schemas,
+                ).__aiter__()
 
-                if not emitted_any_output and not is_last:
-                    raise RuntimeError(f"模型 {cand['model']} 返回空内容")
+                try:
+                    while True:
+                        try:
+                            if not emitted_any_output and not is_last:
+                                kind, val = await asyncio.wait_for(
+                                    aiter.__anext__(), timeout=first_token_timeout
+                                )
+                            else:
+                                kind, val = await aiter.__anext__()
+                        except StopAsyncIteration:
+                            break
+                        except TimeoutError as exc:
+                            timeout_s = int(first_token_timeout)
+                            raise TimeoutError(
+                                f"模型 {cand['model']} 首字响应超时（超过 {timeout_s} 秒）"
+                            ) from exc
 
-                record_model_success(cand.get("provider_id"), cand.get("model"))
-                error_text = None
-                break
-            except Exception as exc:
-                err_msg = str(exc).strip() or f"{type(exc).__name__}"
-                attempt_ms = int((time.perf_counter() - attempt_started) * 1000)
-                record_model_failure(
-                    cand.get("provider_id"),
-                    cand.get("model"),
-                    cooldown_sec=cooldown_sec,
-                )
-                if not emitted_any_output and not is_last:
-                    # Failed before any visible output -> seamlessly fail over to next candidate
-                    record_llm_usage(
-                        feature="chat",
-                        provider_id=cand.get("provider_id"),
-                        provider_name=cand.get("provider_name"),
-                        vendor=cand.get("vendor"),
-                        model=cand.get("model"),
-                        status="error",
-                        latency_ms=attempt_ms,
-                        conversation_id=conv_id,
-                        source_title=conv_title,
-                        request_text=user_prompt_preview,
-                        error_message=err_msg,
-                        base_url=cand.get("base_url"),
-                        extra=cand.get("extra"),
-                    )
-                    nxt = chat_candidates[idx + 1]
-                    failover_from = primary_label
-                    logger.warning(
-                        "Chat pre-stream failover: %s/%s failed (%s), switching to %s/%s",
-                        cand.get("provider_name"),
+                        if kind == "reasoning":
+                            emitted_any_output = True
+                            text = str(val)
+                            reasoning_parts.append(text)
+                            yield _sse_event("reasoning", {"text": text})
+                        elif kind == "delta":
+                            emitted_any_output = True
+                            text = str(val)
+                            step_content_parts.append(text)
+                            content_parts.append(text)
+                            yield _sse_event("delta", {"text": text})
+                        elif kind == "tool_call" and isinstance(val, dict):
+                            emitted_any_output = True
+                            step_tool_calls.append(val)
+                        elif kind == "usage" and isinstance(val, dict):
+                            prompt_tokens += int(val.get("prompt_tokens") or 0)
+                            completion_tokens += int(val.get("completion_tokens") or 0)
+
+                    if not emitted_any_output and not is_last:
+                        raise RuntimeError(f"模型 {cand['model']} 返回空内容")
+
+                    record_model_success(cand.get("provider_id"), cand.get("model"))
+                    error_text = None
+                    break
+                except Exception as exc:
+                    err_msg = str(exc).strip() or f"{type(exc).__name__}"
+                    if (
+                        not emitted_any_output
+                        and active_tool_schemas is not None
+                        and _is_tools_unsupported_error(err_msg)
+                    ):
+                        # Same model does not support tools -> retry cleanly without tools
+                        logger.info(
+                            "Model %s/%s does not support tools (%s); retrying as plain chat",
+                            cand.get("provider_name"),
+                            cand.get("model"),
+                            err_msg[:120],
+                        )
+                        active_tool_schemas = None
+                        tools_fallback_used = True
+                        yield _sse_event(
+                            "meta",
+                            {
+                                "conversation_id": conv_id,
+                                "conversation_title": conv_title,
+                                "user_message": user_msg_dict,
+                                "assistant_message_id": assistant_id,
+                                "provider_id": cand.get("provider_id"),
+                                "provider_name": cand.get("provider_name"),
+                                "model": cand.get("model"),
+                                "agent_enabled": False,
+                                "auto_approve_writes": auto_approve_runtime,
+                                "tools_fallback": True,
+                                "tools_fallback_reason": err_msg[:120],
+                                "auto_compacted": auto_compacted,
+                                "estimated_context_tokens": estimated_context_tokens,
+                                "context_summary": active_context_summary,
+                            },
+                        )
+                        continue
+
+                    attempt_ms = int((time.perf_counter() - attempt_started) * 1000)
+                    record_model_failure(
+                        cand.get("provider_id"),
                         cand.get("model"),
-                        err_msg[:120],
-                        nxt.get("provider_name"),
-                        nxt.get("model"),
+                        cooldown_sec=cooldown_sec,
                     )
+                    if not emitted_any_output and not is_last:
+                        record_llm_usage(
+                            feature="chat",
+                            provider_id=cand.get("provider_id"),
+                            provider_name=cand.get("provider_name"),
+                            vendor=cand.get("vendor"),
+                            model=cand.get("model"),
+                            status="error",
+                            latency_ms=attempt_ms,
+                            conversation_id=conv_id,
+                            source_title=conv_title,
+                            request_text=user_prompt_preview,
+                            error_message=err_msg,
+                            base_url=cand.get("base_url"),
+                            extra=cand.get("extra"),
+                        )
+                        nxt = step_candidates[idx + 1]
+                        failover_from = primary_label
+                        logger.warning(
+                            "Chat pre-stream failover: %s/%s failed (%s), switching to %s/%s",
+                            cand.get("provider_name"),
+                            cand.get("model"),
+                            err_msg[:120],
+                            nxt.get("provider_name"),
+                            nxt.get("model"),
+                        )
+                        yield _sse_event(
+                            "meta",
+                            {
+                                "conversation_id": conv_id,
+                                "conversation_title": conv_title,
+                                "user_message": user_msg_dict,
+                                "assistant_message_id": assistant_id,
+                                "provider_id": nxt.get("provider_id"),
+                                "provider_name": nxt.get("provider_name"),
+                                "model": nxt.get("model"),
+                                "agent_enabled": (
+                                    effective_agent_enabled and not tools_fallback_used
+                                ),
+                                "auto_approve_writes": auto_approve_runtime,
+                                "failover_from": failover_from,
+                                "failover_reason": err_msg[:120],
+                                "auto_compacted": auto_compacted,
+                                "estimated_context_tokens": estimated_context_tokens,
+                                "context_summary": active_context_summary,
+                            },
+                        )
+                        idx += 1
+                        continue
+
+                    error_text = err_msg
+                    yield _sse_event("error", {"message": error_text})
+                    break
+                finally:
+                    try:
+                        await aiter.aclose()
+                    except Exception:
+                        pass
+
+            if error_text is not None or not step_tool_calls:
+                break
+
+            # Execute tool calls requested by the model and feed results back
+            loop_messages.append(
+                {
+                    "role": "assistant",
+                    "content": "".join(step_content_parts),
+                    "tool_calls": step_tool_calls,
+                }
+            )
+            factory = get_session_factory()
+
+            for tc in step_tool_calls:
+                tc_id = str(tc.get("id") or new_ulid("tc"))
+                tc_name = str(tc.get("name") or "").strip()
+                tc_args = tc.get("arguments") if isinstance(tc.get("arguments"), dict) else {}
+                spec = TOOL_BY_NAME.get(tc_name)
+                mcp_spec = mcp_tool_by_name.get(tc_name)
+                if spec is not None:
+                    tc_label = spec.label
+                    tc_mode = spec.mode
+                elif mcp_spec is not None:
+                    tc_label = str(mcp_spec["label"])
+                    tc_mode = "read" if mcp_spec["mode"] == "read" else "write"
+                else:
+                    tc_label = tc_name
+                    tc_mode = "write" if parse_namespaced_mcp_tool(tc_name) else "read"
+                needs_approval = bool(tc_mode == "write" and not auto_approve_runtime)
+
+                yield _sse_event(
+                    "tool_call",
+                    {
+                        "id": tc_id,
+                        "name": tc_name,
+                        "label": tc_label,
+                        "mode": tc_mode,
+                        "arguments": tc_args,
+                        "status": "awaiting_approval" if needs_approval else "running",
+                    },
+                )
+
+                approval_id: str | None = None
+                if needs_approval:
+                    pending = tool_approval_broker.create(
+                        conversation_id=conv_id,
+                        tool_call_id=tc_id,
+                        tool_name=tc_name,
+                        tool_label=tc_label,
+                        arguments=tc_args,
+                    )
+                    approval_id = pending.approval_id
                     yield _sse_event(
-                        "meta",
+                        "tool_approval_required",
                         {
-                            "conversation_id": conv_id,
-                            "conversation_title": conv_title,
-                            "user_message": user_msg_dict,
-                            "assistant_message_id": assistant_id,
-                            "provider_id": nxt.get("provider_id"),
-                            "provider_name": nxt.get("provider_name"),
-                            "model": nxt.get("model"),
-                            "failover_from": failover_from,
-                            "failover_reason": err_msg[:120],
-                            "auto_compacted": auto_compacted,
-                            "estimated_context_tokens": estimated_context_tokens,
-                            "context_summary": active_context_summary,
+                            "approval_id": approval_id,
+                            "id": tc_id,
+                            "name": tc_name,
+                            "label": tc_label,
+                            "mode": tc_mode,
+                            "arguments": tc_args,
                         },
                     )
-                    continue
+                    try:
+                        await asyncio.wait_for(
+                            pending.event.wait(), timeout=_TOOL_APPROVAL_TIMEOUT_S
+                        )
+                    except TimeoutError:
+                        pending.decision = "reject"
+                    finally:
+                        tool_approval_broker.cleanup(approval_id)
 
-                error_text = err_msg
-                yield _sse_event("error", {"message": error_text})
-                break
-            finally:
-                try:
-                    await aiter.aclose()
-                except Exception:
-                    pass
+                    if pending.decision != "approve":
+                        rejected_res = {
+                            "ok": False,
+                            "rejected": True,
+                            "message": "用户拒绝了该写入操作（或确认超时已取消）",
+                        }
+                        rec = {
+                            "id": tc_id,
+                            "name": tc_name,
+                            "label": tc_label,
+                            "mode": tc_mode,
+                            "arguments": tc_args,
+                            "status": "rejected",
+                            "result": rejected_res,
+                            "duration_ms": 0,
+                            "approval_id": approval_id,
+                        }
+                        recorded_tool_calls.append(rec)
+                        yield _sse_event("tool_result", rec)
+                        loop_messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc_id,
+                                "name": tc_name,
+                                "content": json.dumps(rejected_res, ensure_ascii=False),
+                            }
+                        )
+                        continue
+
+                    if pending.auto_approve_writes:
+                        auto_approve_runtime = True
+
+                t0 = time.perf_counter()
+                with factory() as tool_db:
+                    if parse_namespaced_mcp_tool(tc_name) is not None:
+                        tool_res = await execute_mcp_tool(tool_db, tc_name, tc_args)
+                        ws_events: list[tuple[str, dict[str, Any]]] = []
+                    else:
+                        tool_res, ws_events = await execute_personal_tool_async(
+                            tool_db, tc_name, tc_args
+                        )
+                dur_ms = int((time.perf_counter() - t0) * 1000)
+
+                for evt_name, evt_payload in ws_events:
+                    await event_hub.broadcast(evt_name, evt_payload)
+
+                rec_status = "ok" if tool_res.get("ok") else "error"
+                rec = {
+                    "id": tc_id,
+                    "name": tc_name,
+                    "label": tc_label,
+                    "mode": tc_mode,
+                    "arguments": tc_args,
+                    "status": rec_status,
+                    "result": tool_res,
+                    "duration_ms": dur_ms,
+                    "approval_id": approval_id,
+                }
+                recorded_tool_calls.append(rec)
+                yield _sse_event("tool_result", rec)
+                loop_messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc_id,
+                        "name": tc_name,
+                        "content": json.dumps(tool_res, ensure_ascii=False)[:8000],
+                    }
+                )
+
+            if step_content_parts and not "".join(step_content_parts).endswith("\n"):
+                content_parts.append("\n\n")
+                yield _sse_event("delta", {"text": "\n\n"})
 
         latency_ms = int((time.perf_counter() - started) * 1000)
         full_content = "".join(content_parts).strip()
         full_reasoning = "".join(reasoning_parts).strip() or None
-        if full_content or full_reasoning:
+        if full_content or full_reasoning or recorded_tool_calls:
             factory = get_session_factory()
             with factory() as save_db:
                 saved_msg = ChatMessage(
                     id=assistant_id,
                     conversation_id=conv_id,
                     role="assistant",
-                    content=full_content or "(已中断)",
+                    content=full_content or "(已完成工具调用)",
                     reasoning_content=full_reasoning,
+                    tool_calls_json=(
+                        json.dumps(recorded_tool_calls, ensure_ascii=False)
+                        if recorded_tool_calls
+                        else None
+                    ),
                     provider_id=active_cand.get("provider_id"),
                     provider_name=active_cand.get("provider_name"),
                     model=active_cand.get("model"),

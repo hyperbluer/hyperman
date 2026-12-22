@@ -184,6 +184,7 @@ export function App() {
           evt.event.startsWith("wechat.") ||
           evt.event.startsWith("llm.") ||
           evt.event.startsWith("chat.") ||
+          evt.event.startsWith("memories.") ||
           evt.event.startsWith("study.")
         ) {
           bumpRefresh();

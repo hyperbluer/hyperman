@@ -293,19 +293,40 @@ def _gemini_stream_url(base_url: str, model: str) -> str:
 # --- Multi-Protocol Streaming Chat Engine ---
 
 
+def _strip_data_url_b64(raw: str) -> str:
+    s = (raw or "").strip()
+    if s.startswith("data:") and "," in s:
+        return s.split(",", 1)[1].strip()
+    return s
+
+
+def _parse_tool_arguments(raw: str) -> dict[str, Any]:
+    text = (raw or "").strip()
+    if not text:
+        return {}
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else {"value": parsed}
+    except json.JSONDecodeError:
+        return {"_raw": text}
+
+
 async def stream_llm_chat(
     *,
     protocol: str,
     base_url: str,
     api_key: str,
     model: str,
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     system_prompt: str | None = None,
     temperature: float = 0.7,
     extra: dict[str, Any] | None = None,
     max_tokens: int | None = None,
+    tools: list[dict[str, Any]] | None = None,
 ) -> AsyncGenerator[tuple[str, Any], None]:
-    """Yield standardized tuples: ('reasoning', str) | ('delta', str) | ('usage', dict)."""
+    """Yield standardized tuples:
+    ('reasoning', str) | ('delta', str) | ('tool_call', dict) | ('usage', dict).
+    """
     extra_headers = {}
     if isinstance(extra, dict) and isinstance(extra.get("headers"), dict):
         extra_headers = {str(k): str(v) for k, v in extra["headers"].items()}
@@ -320,6 +341,7 @@ async def stream_llm_chat(
             temperature=temperature,
             extra_headers=extra_headers,
             max_tokens=max_tokens or int((extra or {}).get("max_tokens") or 4096),
+            tools=tools,
         ):
             yield evt
         return
@@ -334,6 +356,7 @@ async def stream_llm_chat(
             temperature=temperature,
             extra_headers=extra_headers,
             max_tokens=max_tokens or (extra or {}).get("max_tokens"),
+            tools=tools,
         ):
             yield evt
         return
@@ -348,6 +371,7 @@ async def stream_llm_chat(
         temperature=temperature,
         extra_headers=extra_headers,
         max_tokens=max_tokens or (extra or {}).get("max_tokens"),
+        tools=tools,
     ):
         yield evt
 
@@ -357,33 +381,92 @@ async def _stream_openai_compatible(
     base_url: str,
     api_key: str,
     model: str,
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     system_prompt: str | None,
     temperature: float,
     extra_headers: dict[str, str],
     max_tokens: int | None,
+    tools: list[dict[str, Any]] | None = None,
 ) -> AsyncGenerator[tuple[str, Any], None]:
     url = _openai_chat_url(base_url)
     headers = {"Content-Type": "application/json", **extra_headers}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    api_messages: list[dict[str, str]] = []
+    api_messages: list[dict[str, Any]] = []
     if system_prompt and system_prompt.strip():
         api_messages.append({"role": "system", "content": system_prompt.strip()})
     for m in messages:
-        if m.get("role") in {"system", "user", "assistant"} and m.get("content") is not None:
-            api_messages.append({"role": m["role"], "content": str(m["content"])})
+        role = m.get("role")
+        if role == "tool":
+            api_messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": str(m.get("tool_call_id") or ""),
+                    "content": str(m.get("content") or ""),
+                }
+            )
+        elif role == "assistant" and isinstance(m.get("tool_calls"), list) and m["tool_calls"]:
+            tc_list = [
+                {
+                    "id": str(tc.get("id") or new_ulid("tc")),
+                    "type": "function",
+                    "function": {
+                        "name": str(tc.get("name") or ""),
+                        "arguments": json.dumps(
+                            tc.get("arguments") if isinstance(tc.get("arguments"), dict) else {},
+                            ensure_ascii=False,
+                        ),
+                    },
+                }
+                for tc in m["tool_calls"]
+            ]
+            msg_obj: dict[str, Any] = {
+                "role": "assistant",
+                "content": str(m["content"]) if m.get("content") else None,
+                "tool_calls": tc_list,
+            }
+            api_messages.append(msg_obj)
+        elif role == "user" and isinstance(m.get("images"), list) and m["images"]:
+            parts: list[dict[str, Any]] = []
+            if m.get("content"):
+                parts.append({"type": "text", "text": str(m["content"])})
+            for img in m["images"]:
+                if not isinstance(img, dict) or not img.get("data_base64"):
+                    continue
+                mime = str(img.get("mime_type") or "image/png")
+                b64 = _strip_data_url_b64(str(img["data_base64"]))
+                parts.append(
+                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
+                )
+            api_messages.append({"role": "user", "content": parts})
+        elif role in {"system", "user", "assistant"} and m.get("content") is not None:
+            api_messages.append({"role": role, "content": str(m["content"])})
 
     payload: dict[str, Any] = {
         "model": model,
         "messages": api_messages,
         "stream": True,
     }
+    if tools:
+        payload["tools"] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": t["name"],
+                    "description": t.get("description", ""),
+                    "parameters": t.get("parameters", {"type": "object", "properties": {}}),
+                },
+            }
+            for t in tools
+        ]
+        payload["tool_choice"] = "auto"
     if not model.lower().startswith(("o1", "o3")):
         payload["temperature"] = temperature
     if max_tokens:
         payload["max_tokens"] = int(max_tokens)
+
+    acc_tool_calls: dict[int, dict[str, str]] = {}
 
     async with _build_async_client(base_url) as client:
         async with client.stream("POST", url, headers=headers, json=payload) as resp:
@@ -424,17 +507,49 @@ async def _stream_openai_compatible(
                 if content:
                     yield ("delta", str(content))
 
+                tc_deltas = delta.get("tool_calls")
+                if isinstance(tc_deltas, list):
+                    for tc_delta in tc_deltas:
+                        if not isinstance(tc_delta, dict):
+                            continue
+                        idx = int(tc_delta.get("index", 0))
+                        entry = acc_tool_calls.setdefault(
+                            idx, {"id": "", "name": "", "arguments": ""}
+                        )
+                        if tc_delta.get("id"):
+                            entry["id"] = str(tc_delta["id"])
+                        fn = tc_delta.get("function") or {}
+                        if isinstance(fn, dict):
+                            if fn.get("name"):
+                                entry["name"] += str(fn["name"])
+                            if fn.get("arguments"):
+                                entry["arguments"] += str(fn["arguments"])
+
+    for idx in sorted(acc_tool_calls.keys()):
+        entry = acc_tool_calls[idx]
+        if not entry["name"]:
+            continue
+        yield (
+            "tool_call",
+            {
+                "id": entry["id"] or new_ulid("tc"),
+                "name": entry["name"].strip(),
+                "arguments": _parse_tool_arguments(entry["arguments"]),
+            },
+        )
+
 
 async def _stream_anthropic(
     *,
     base_url: str,
     api_key: str,
     model: str,
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     system_prompt: str | None,
     temperature: float,
     extra_headers: dict[str, str],
     max_tokens: int,
+    tools: list[dict[str, Any]] | None = None,
 ) -> AsyncGenerator[tuple[str, Any], None]:
     url = _anthropic_messages_url(base_url)
     headers = {
@@ -445,14 +560,87 @@ async def _stream_anthropic(
     if api_key:
         headers["x-api-key"] = api_key
 
-    api_messages: list[dict[str, str]] = []
+    def _to_blocks(content: Any) -> list[dict[str, Any]]:
+        if isinstance(content, list):
+            return list(content)
+        text = str(content or "")
+        return [{"type": "text", "text": text}] if text else []
+
+    api_messages: list[dict[str, Any]] = []
     for m in messages:
         role = m.get("role")
+        if role == "tool":
+            block = {
+                "type": "tool_result",
+                "tool_use_id": str(m.get("tool_call_id") or ""),
+                "content": str(m.get("content") or ""),
+            }
+            if api_messages and api_messages[-1]["role"] == "user":
+                blocks = _to_blocks(api_messages[-1]["content"])
+                blocks.append(block)
+                api_messages[-1]["content"] = blocks
+            else:
+                api_messages.append({"role": "user", "content": [block]})
+            continue
+
         if role not in {"user", "assistant"}:
             continue
+
+        if role == "assistant" and isinstance(m.get("tool_calls"), list) and m["tool_calls"]:
+            blocks: list[dict[str, Any]] = []
+            text = str(m.get("content") or "").strip()
+            if text:
+                blocks.append({"type": "text", "text": text})
+            for tc in m["tool_calls"]:
+                blocks.append(
+                    {
+                        "type": "tool_use",
+                        "id": str(tc.get("id") or new_ulid("tc")),
+                        "name": str(tc.get("name") or ""),
+                        "input": (
+                            tc.get("arguments") if isinstance(tc.get("arguments"), dict) else {}
+                        ),
+                    }
+                )
+            if api_messages and api_messages[-1]["role"] == "assistant":
+                existing = _to_blocks(api_messages[-1]["content"])
+                existing.extend(blocks)
+                api_messages[-1]["content"] = existing
+            else:
+                api_messages.append({"role": "assistant", "content": blocks})
+            continue
+
+        if role == "user" and isinstance(m.get("images"), list) and m["images"]:
+            img_blocks: list[dict[str, Any]] = []
+            for img in m["images"]:
+                if not isinstance(img, dict) or not img.get("data_base64"):
+                    continue
+                img_blocks.append(
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": str(img.get("mime_type") or "image/png"),
+                            "data": _strip_data_url_b64(str(img["data_base64"])),
+                        },
+                    }
+                )
+            if m.get("content"):
+                img_blocks.append({"type": "text", "text": str(m["content"])})
+            if api_messages and api_messages[-1]["role"] == "user":
+                existing = _to_blocks(api_messages[-1]["content"])
+                existing.extend(img_blocks)
+                api_messages[-1]["content"] = existing
+            else:
+                api_messages.append({"role": "user", "content": img_blocks})
+            continue
+
         text = str(m.get("content") or "")
         if api_messages and api_messages[-1]["role"] == role:
-            api_messages[-1]["content"] += f"\n\n{text}"
+            if isinstance(api_messages[-1]["content"], list):
+                api_messages[-1]["content"].append({"type": "text", "text": text})
+            else:
+                api_messages[-1]["content"] += f"\n\n{text}"
         else:
             api_messages.append({"role": role, "content": text})
 
@@ -463,11 +651,21 @@ async def _stream_anthropic(
         "temperature": temperature,
         "stream": True,
     }
+    if tools:
+        payload["tools"] = [
+            {
+                "name": t["name"],
+                "description": t.get("description", ""),
+                "input_schema": t.get("parameters", {"type": "object", "properties": {}}),
+            }
+            for t in tools
+        ]
     if system_prompt and system_prompt.strip():
         payload["system"] = system_prompt.strip()
 
     prompt_tokens = 0
     completion_tokens = 0
+    active_tool_blocks: dict[int, dict[str, str]] = {}
 
     async with _build_async_client(base_url) as client:
         async with client.stream("POST", url, headers=headers, json=payload) as resp:
@@ -495,6 +693,15 @@ async def _stream_anthropic(
                 elif etype == "message_delta":
                     usage = evt.get("usage") or {}
                     completion_tokens = int(usage.get("output_tokens") or completion_tokens)
+                elif etype == "content_block_start":
+                    cb = evt.get("content_block") or {}
+                    if cb.get("type") == "tool_use":
+                        idx = int(evt.get("index", 0))
+                        active_tool_blocks[idx] = {
+                            "id": str(cb.get("id") or new_ulid("tc")),
+                            "name": str(cb.get("name") or ""),
+                            "input_str": "",
+                        }
                 elif etype == "content_block_delta":
                     delta = evt.get("delta") or {}
                     dtype = delta.get("type")
@@ -502,6 +709,35 @@ async def _stream_anthropic(
                         yield ("reasoning", str(delta["thinking"]))
                     elif dtype == "text_delta" and delta.get("text"):
                         yield ("delta", str(delta["text"]))
+                    elif dtype == "input_json_delta" and delta.get("partial_json"):
+                        idx = int(evt.get("index", 0))
+                        if idx in active_tool_blocks:
+                            active_tool_blocks[idx]["input_str"] += str(delta["partial_json"])
+                elif etype == "content_block_stop":
+                    idx = int(evt.get("index", 0))
+                    blk = active_tool_blocks.pop(idx, None)
+                    if blk and blk["name"]:
+                        yield (
+                            "tool_call",
+                            {
+                                "id": blk["id"],
+                                "name": blk["name"].strip(),
+                                "arguments": _parse_tool_arguments(blk["input_str"]),
+                            },
+                        )
+
+    # Flush any unclosed tool blocks defensively
+    for idx in sorted(active_tool_blocks.keys()):
+        blk = active_tool_blocks[idx]
+        if blk["name"]:
+            yield (
+                "tool_call",
+                {
+                    "id": blk["id"],
+                    "name": blk["name"].strip(),
+                    "arguments": _parse_tool_arguments(blk["input_str"]),
+                },
+            )
 
     if prompt_tokens or completion_tokens:
         yield (
@@ -515,11 +751,12 @@ async def _stream_gemini(
     base_url: str,
     api_key: str,
     model: str,
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     system_prompt: str | None,
     temperature: float,
     extra_headers: dict[str, str],
     max_tokens: int | None,
+    tools: list[dict[str, Any]] | None = None,
 ) -> AsyncGenerator[tuple[str, Any], None]:
     url = _gemini_stream_url(base_url, model)
     headers = {"Content-Type": "application/json", **extra_headers}
@@ -529,14 +766,64 @@ async def _stream_gemini(
     contents: list[dict[str, Any]] = []
     for m in messages:
         role = m.get("role")
+        if role == "tool":
+            raw_content = str(m.get("content") or "")
+            try:
+                parsed_resp = json.loads(raw_content)
+                resp_obj = parsed_resp if isinstance(parsed_resp, dict) else {"result": parsed_resp}
+            except json.JSONDecodeError:
+                resp_obj = {"result": raw_content}
+            part = {
+                "functionResponse": {
+                    "name": str(m.get("name") or "tool"),
+                    "response": resp_obj,
+                }
+            }
+            if contents and contents[-1]["role"] == "user":
+                contents[-1]["parts"].append(part)
+            else:
+                contents.append({"role": "user", "parts": [part]})
+            continue
+
         if role not in {"user", "assistant"}:
             continue
         gem_role = "model" if role == "assistant" else "user"
+        msg_parts: list[dict[str, Any]] = []
         text = str(m.get("content") or "")
+        if text:
+            msg_parts.append({"text": text})
+        if role == "user" and isinstance(m.get("images"), list):
+            for img in m["images"]:
+                if not isinstance(img, dict) or not img.get("data_base64"):
+                    continue
+                msg_parts.append(
+                    {
+                        "inlineData": {
+                            "mimeType": str(img.get("mime_type") or "image/png"),
+                            "data": _strip_data_url_b64(str(img["data_base64"])),
+                        }
+                    }
+                )
+        if role == "assistant" and isinstance(m.get("tool_calls"), list):
+            for tc in m["tool_calls"]:
+                msg_parts.append(
+                    {
+                        "functionCall": {
+                            "name": str(tc.get("name") or ""),
+                            "args": (
+                                tc.get("arguments")
+                                if isinstance(tc.get("arguments"), dict)
+                                else {}
+                            ),
+                        }
+                    }
+                )
+        if not msg_parts:
+            msg_parts.append({"text": ""})
         if contents and contents[-1]["role"] == gem_role:
-            contents[-1]["parts"].append({"text": text})
+            contents[-1]["parts"].extend(msg_parts)
         else:
-            contents.append({"role": gem_role, "parts": [{"text": text}]})
+            contents.append({"role": gem_role, "parts": msg_parts})
 
     gen_cfg: dict[str, Any] = {"temperature": temperature}
     if max_tokens:
@@ -546,6 +833,19 @@ async def _stream_gemini(
         "contents": contents,
         "generationConfig": gen_cfg,
     }
+    if tools:
+        payload["tools"] = [
+            {
+                "functionDeclarations": [
+                    {
+                        "name": t["name"],
+                        "description": t.get("description", ""),
+                        "parameters": t.get("parameters", {"type": "object", "properties": {}}),
+                    }
+                    for t in tools
+                ]
+            }
+        ]
     if system_prompt and system_prompt.strip():
         payload["systemInstruction"] = {"parts": [{"text": system_prompt.strip()}]}
 
@@ -578,6 +878,19 @@ async def _stream_gemini(
                     continue
                 parts = (candidates[0].get("content") or {}).get("parts") or []
                 for part in parts:
+                    fc = part.get("functionCall")
+                    if isinstance(fc, dict) and fc.get("name"):
+                        yield (
+                            "tool_call",
+                            {
+                                "id": new_ulid("tc"),
+                                "name": str(fc["name"]).strip(),
+                                "arguments": (
+                                    fc.get("args") if isinstance(fc.get("args"), dict) else {}
+                                ),
+                            },
+                        )
+                        continue
                     text = part.get("text")
                     if not text:
                         continue
@@ -1157,6 +1470,13 @@ AI_FEATURE_DEFINITIONS: list[dict[str, str]] = [
         "name_en": "Software AI Install Guide",
         "desc_zh": "点击「建安装文档」时优先由大模型撰写安装命令、初始化配置与常用 Demo",
         "desc_en": "Generate tailored install steps, config & quick-start tips via LLM",
+    },
+    {
+        "feature": "memory_extract",
+        "name_zh": "长期记忆自动提炼",
+        "name_en": "Long-Term Memory Extraction",
+        "desc_zh": "对话压缩或结束后异步提炼稳定的个人偏好、画像与规则写入长期记忆",
+        "desc_en": "Extract stable user preferences, profile & rules into long-term memory",
     },
 ]
 

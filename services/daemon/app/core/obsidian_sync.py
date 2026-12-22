@@ -293,6 +293,22 @@ class ObsidianSyncManager:
                 doc = self.index_file(db, file_path)
                 db.commit()
                 if doc:
+                    if doc.rel_path.endswith("/Memory.md") or doc.rel_path == "Memory.md":
+                        try:
+                            from app.core.memory_engine import (
+                                import_memories_from_obsidian_markdown,
+                            )
+
+                            stats = import_memories_from_obsidian_markdown(
+                                db, file_path.read_text(encoding="utf-8", errors="replace")
+                            )
+                            if stats["created"] or stats["updated"]:
+                                event_hub.broadcast_threadsafe(
+                                    "memories.updated",
+                                    {"action": "imported_from_obsidian", **stats},
+                                )
+                        except Exception as mem_exc:
+                            logger.warning("Memory.md reverse sync skipped: %s", mem_exc)
                     event_hub.broadcast_threadsafe(
                         "obsidian.changed",
                         {"action": "updated", "doc_id": doc.id, "rel_path": doc.rel_path},

@@ -1186,6 +1186,8 @@ class ChatConversationCreate(BaseModel):
     model: str | None = None
     system_prompt: str | None = None
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    agent_enabled: bool = True
+    auto_approve_writes: bool = False
 
 
 class ChatConversationUpdate(BaseModel):
@@ -1195,6 +1197,8 @@ class ChatConversationUpdate(BaseModel):
     system_prompt: str | None = None
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     pinned: bool | None = None
+    agent_enabled: bool | None = None
+    auto_approve_writes: bool | None = None
 
 
 class ChatConversationResponse(BaseModel):
@@ -1205,6 +1209,8 @@ class ChatConversationResponse(BaseModel):
     system_prompt: str | None = None
     temperature: float = 0.7
     pinned: bool = False
+    agent_enabled: bool = True
+    auto_approve_writes: bool = False
     message_count: int = 0
     last_message_preview: str | None = None
     context_summary: str | None = None
@@ -1226,12 +1232,25 @@ class ChatCompactResponse(BaseModel):
     model_used: str | None = None
 
 
+class ChatToolCallRecord(BaseModel):
+    id: str
+    name: str
+    label: str = ""
+    mode: Literal["read", "write"] = "read"
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    status: Literal["running", "awaiting_approval", "ok", "rejected", "error"] = "ok"
+    result: dict[str, Any] | None = None
+    duration_ms: int | None = None
+    approval_id: str | None = None
+
+
 class ChatMessageResponse(BaseModel):
     id: str
     conversation_id: str
     role: str
     content: str
     reasoning_content: str | None = None
+    tool_calls: list[ChatToolCallRecord] = Field(default_factory=list)
     provider_id: str | None = None
     provider_name: str | None = None
     model: str | None = None
@@ -1241,6 +1260,12 @@ class ChatMessageResponse(BaseModel):
     created_at: str
 
 
+class ChatImageInput(BaseModel):
+    data_base64: str = Field(min_length=1)
+    mime_type: str = Field(default="image/png", max_length=64)
+    name: str | None = Field(default=None, max_length=128)
+
+
 class ChatStreamRequest(BaseModel):
     content: str = Field(min_length=1)
     provider_id: str | None = None
@@ -1248,6 +1273,179 @@ class ChatStreamRequest(BaseModel):
     system_prompt: str | None = None
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     regenerate: bool = False
+    agent_enabled: bool | None = None
+    auto_approve_writes: bool | None = None
+    images: list[ChatImageInput] = Field(default_factory=list)
+
+
+class ChatToolApprovalRequest(BaseModel):
+    decision: Literal["approve", "reject"]
+    auto_approve_writes: bool = False
+
+
+class ChatToolInfo(BaseModel):
+    name: str
+    label: str
+    description: str
+    mode: Literal["read", "write"]
+    source: str = "builtin"
+    enabled: bool = True
+
+
+class ChatToolsConfigUpdate(BaseModel):
+    disabled_tools: list[str] = Field(default_factory=list)
+
+
+# --- v0.2.0: Long-Term Personal Memory ---
+MemoryCategory = Literal["profile", "preference", "fact", "rule"]
+
+
+class UserMemoryCreate(BaseModel):
+    category: MemoryCategory = "fact"
+    content: str = Field(min_length=1, max_length=2000)
+    tags: list[str] = Field(default_factory=list)
+    importance: int = Field(default=3, ge=1, le=5)
+    pinned: bool = False
+    source_conv_id: str | None = None
+
+
+class UserMemoryUpdate(BaseModel):
+    category: MemoryCategory | None = None
+    content: str | None = Field(default=None, min_length=1, max_length=2000)
+    tags: list[str] | None = None
+    importance: int | None = Field(default=None, ge=1, le=5)
+    pinned: bool | None = None
+
+
+class UserMemoryResponse(BaseModel):
+    id: str
+    category: MemoryCategory
+    content: str
+    tags: list[str] = Field(default_factory=list)
+    importance: int = 3
+    pinned: bool = False
+    source_conv_id: str | None = None
+    access_count: int = 0
+    last_accessed_at: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class MemorySyncResponse(BaseModel):
+    ok: bool = True
+    rel_path: str
+    doc_id: str
+    memory_count: int
+
+
+# --- v0.2.0 Milestone 3: Episodic Memory & Hybrid Semantic Retrieval ---
+
+
+class MemoryEpisodeCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    summary: str = Field(min_length=1, max_length=4000)
+    decisions: list[str] = Field(default_factory=list)
+    open_items: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    source_conv_id: str | None = None
+    period_date: str | None = None
+
+
+class MemoryEpisodeResponse(BaseModel):
+    id: str
+    title: str
+    summary: str
+    decisions: list[str] = Field(default_factory=list)
+    open_items: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    source_conv_id: str | None = None
+    period_date: str
+    created_at: str
+    updated_at: str
+
+
+class EmbeddingConfigPayload(BaseModel):
+    enabled: bool = False
+    provider_id: str | None = None
+    model: str | None = None
+
+
+class EmbeddingConfigResponse(BaseModel):
+    enabled: bool = False
+    provider_id: str | None = None
+    model: str | None = None
+    indexed_vectors: int = 0
+
+
+class HybridSearchResultItem(BaseModel):
+    entity_type: Literal["memory", "episode", "obsidian"]
+    entity_id: str
+    title: str
+    snippet: str
+    score: float
+    retrieval_mode: Literal["hybrid", "fts", "vector"] = "fts"
+    meta: dict[str, Any] = Field(default_factory=dict)
+
+
+class HybridSearchResponse(BaseModel):
+    query: str
+    used_vector: bool = False
+    results: list[HybridSearchResultItem] = Field(default_factory=list)
+
+
+# --- P2: Standard MCP Client ---
+McpTransport = Literal["stdio", "http"]
+
+
+class McpServerCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    slug: str | None = Field(default=None, max_length=64)
+    transport: McpTransport = "stdio"
+    command: str | None = Field(default=None, max_length=255)
+    args: list[str] = Field(default_factory=list)
+    url: str | None = None
+    env: dict[str, str] = Field(default_factory=dict)
+    headers: dict[str, str] = Field(default_factory=dict)
+    enabled: bool = True
+    tool_mode: Literal["read", "write"] = "write"
+
+
+class McpServerUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    transport: McpTransport | None = None
+    command: str | None = None
+    args: list[str] | None = None
+    url: str | None = None
+    env: dict[str, str] | None = None
+    headers: dict[str, str] | None = None
+    enabled: bool | None = None
+    tool_mode: Literal["read", "write"] | None = None
+
+
+class McpToolSummary(BaseModel):
+    name: str
+    namespaced_name: str
+    description: str = ""
+    mode: Literal["read", "write"] = "write"
+
+
+class McpServerResponse(BaseModel):
+    id: str
+    name: str
+    slug: str
+    transport: McpTransport
+    command: str | None = None
+    args: list[str] = Field(default_factory=list)
+    url: str | None = None
+    has_secrets: bool = False
+    secret_keys: list[str] = Field(default_factory=list)
+    enabled: bool = True
+    tool_mode: Literal["read", "write"] = "write"
+    tools: list[McpToolSummary] = Field(default_factory=list)
+    last_status: str = "idle"
+    last_error: str | None = None
+    created_at: str
+    updated_at: str
 
 
 class ChatBotPreset(BaseModel):

@@ -252,8 +252,8 @@ export function OnboardingTourModal({ open, health, onClose, onNavigate }: Props
                     <Sparkles className="h-4 w-4 shrink-0 text-indigo-400" />
                     <span className="font-medium text-slate-200">
                       {tx(
-                        "③ 核心功能速览（皮肤 / 闪念 / Todo / AI / Agent / K12 / 投资 / 商业）",
-                        "3. Quick Tour (Themes / Inbox / Todos / Chat / Agents / K12 / Investing / Business)"
+                        "③ 核心功能速览（皮肤 / 闪念 / 个人助理智能体与记忆 / MCP / K12 / 投资 / 商业）",
+                        "3. Quick Tour (Themes / Inbox / Personal Agent & Memory / MCP / K12 / Investing / Business)"
                       )}
                     </span>
                   </div>
@@ -378,8 +378,8 @@ export function OnboardingTourModal({ open, health, onClose, onNavigate }: Props
                   </div>
                   <p className="mt-1 leading-relaxed text-slate-400">
                     {tx(
-                      "可绑定微信 ClawBot 双向指令，配置 Bark（iOS 强提醒），或扫码将 iPhone PWA 添加到主屏幕。",
-                      "Link WeChat ClawBot, add Bark for reliable iOS alerts, or scan the QR code to pair iPhone PWA."
+                      "可绑定微信 ClawBot 双向指令（含 /ask 智能体问答、/记住 沉淀记忆），配置 Bark 提醒，或扫码配对 iPhone PWA。",
+                      "Link WeChat ClawBot (/ask Agent Q&A, /remember), add Bark alerts, or scan the QR code to pair iPhone PWA."
                     )}
                   </p>
                 </div>
@@ -509,7 +509,7 @@ export function OnboardingTourModal({ open, health, onClose, onNavigate }: Props
             </div>
           )}
 
-          {/* Step 5: AI Chat & Coding Agents */}
+          {/* Step 5: Personal Assistant Agent, 3-Tier Memory, MCP & Coding Agents */}
           {step === 5 && (
             <div className="space-y-4">
               <div className="flex items-start gap-3">
@@ -518,12 +518,15 @@ export function OnboardingTourModal({ open, health, onClose, onNavigate }: Props
                 </div>
                 <div>
                   <h2 className="text-base font-semibold text-slate-100">
-                    {tx("AI 对话 & 四大开发 Agent 指挥台", "Multi-Model AI Chat & Coding Agent Hub")}
+                    {tx(
+                      "原生个人助理智能体 · 三层记忆 · MCP 与开发 Agent",
+                      "Personal Assistant Agent · 3-Tier Memory · MCP & Coding Hub"
+                    )}
                   </h2>
                   <p className="mt-1 leading-relaxed text-slate-400">
                     {tx(
-                      "将日常深度对话与本机 AI 编程代理统一收口在一个安全可控的工作台内。",
-                      "Unify multi-model AI conversations and local coding agents in one safe control center."
+                      "v0.2.0 升级：AI 对话不再只是问答，而是能安全操作全站数据、拥有长期记忆、支持贴图识图与 MCP 扩展的私人智能体。",
+                      "New in v0.2.0: AI Chat is now a native Personal Agent with built-in local tools, 3-tier memory, multimodal images, and MCP extensions."
                     )}
                   </p>
                 </div>
@@ -533,24 +536,48 @@ export function OnboardingTourModal({ open, health, onClose, onNavigate }: Props
                 <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
                   <div className="flex items-center gap-1.5 font-semibold text-slate-100">
                     <MessageSquare className="h-3.5 w-3.5 text-indigo-400" />
-                    {tx("多模型 AI 对话", "Multi-Model AI Chat")}
+                    {tx("全站本地工具 + 写入二次确认", "Local Tools + Write Approval")}
                   </div>
                   <p className="leading-relaxed text-slate-400">
                     {tx(
-                      "同一对话内随时切换 DeepSeek / GPT / Claude / Gemini，支持预置角色 Bot、上下文压缩、对话导出为 Markdown 及实时费用明细。",
-                      "Switch models mid-conversation, use role presets, compact long threads, export to Markdown, and track token spend."
+                      "聊天中直接查/建待办、提醒、投研持仓/观察池/快讯、今日快报、常用软件、商业项目、记账、剪藏与 K12 错题；所有写入默认需二次确认，亦可按对话一键切换自动放行。",
+                      "Query & create todos, reminders, investing holdings/watchlists, daily briefs, software, business projects, costs, and clippings — every write asks for confirmation by default (auto-approve toggleable per thread)."
+                    )}
+                  </p>
+                </div>
+                <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                    {tx("三层记忆 & Obsidian 双向同步", "3-Tier Memory & Obsidian Sync")}
+                  </div>
+                  <p className="leading-relaxed text-slate-400">
+                    {tx(
+                      "短期对话自动压缩、中期情景摘要自动沉淀、长期画像/偏好/规则支持置顶注入与 Obsidian Memory.md 双向回写，并内置 FTS5 + Embedding 混合语义检索。",
+                      "Short-term compaction, medium-term episodic summaries, and long-term profile/rules synced two-way with Obsidian Memory.md plus FTS5 + Embedding hybrid search."
                     )}
                   </p>
                 </div>
                 <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
                   <div className="flex items-center gap-1.5 font-semibold text-slate-100">
                     <Bot className="h-3.5 w-3.5 text-emerald-400" />
-                    {tx("开发 Agent 指挥台", "Coding Agent Hub")}
+                    {tx("标准 MCP 扩展 & 多模态贴图", "MCP Extensions & Multimodal Chat")}
                   </div>
                   <p className="leading-relaxed text-slate-400">
                     {tx(
-                      "统一管理 Antigravity、Codex、CodeBuddy 与 OpenCode；内置环境自检、高危指令手机/微信审批与 Git Diff 代码审阅。",
-                      "Orchestrate Antigravity, Codex, CodeBuddy, and OpenCode with prerequisite checks, remote approval gates, and Git Diff review."
+                      "顶栏「工具/MCP」支持单工具启停与挂载外部 stdio / Streamable HTTP MCP 服务；输入框支持上传或直接粘贴截图，让多模态大模型识图记账、读研报。",
+                      "Toggle individual tools or attach external stdio/HTTP MCP servers from Tools/MCP; upload or paste screenshots directly in Chat for multimodal vision."
+                    )}
+                  </p>
+                </div>
+                <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                    <Cpu className="h-3.5 w-3.5 text-cyan-400" />
+                    {tx("四大开发 Agent 指挥台联动", "4-Agent Coding Hub Integration")}
+                  </div>
+                  <p className="leading-relaxed text-slate-400">
+                    {tx(
+                      "统一管理 Antigravity、Codex、CodeBuddy 与 OpenCode；支持高危指令多端审批、Git Diff 审阅，也可在个人助理对话里直接一句话派发编码任务。",
+                      "Orchestrate Antigravity, Codex, CodeBuddy, and OpenCode with remote approval gates, Git Diff review, and direct task dispatch from Personal Agent chat."
                     )}
                   </p>
                 </div>

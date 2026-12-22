@@ -15,13 +15,18 @@ import type {
   ChatBotPreset,
   ChatCompactResult,
   ChatConversation,
+  ChatImageInput,
   ChatMessage,
+  ChatToolCallRecord,
+  ChatToolInfo,
   CostCategory,
   CostItem,
   CostSummary,
   DailyBriefData,
   DesktopConnectionStatus,
+  EmbeddingConfig,
   HealthResponse,
+  HybridSearchResponse,
   InboxItem,
   InvestAsset,
   InvestEvent,
@@ -41,6 +46,11 @@ import type {
   LlmUsageSummary,
   LlmVendor,
   LlmVendorPreset,
+  McpServerItem,
+  McpTransport,
+  MemoryCategory,
+  MemoryEpisode,
+  MemorySyncResult,
   ObsidianDocDetail,
   ObsidianInitLocalResponse,
   ObsidianTreeResponse,
@@ -51,6 +61,7 @@ import type {
   SearchResponse,
   SettingsPayload,
   SoftwareCategory,
+  UserMemory,
   SoftwareItem,
   StockProfileData,
   StudyBatchParseResult,
@@ -981,6 +992,66 @@ export const api = {
     request<ChatBotPreset>(`/api/v1/chat/bots/${encodeURIComponent(botId)}/reset`, {
       method: "POST",
     }),
+  listChatTools: () => request<ChatToolInfo[]>("/api/v1/chat/tools"),
+  updateChatToolsConfig: (disabledTools: string[]) =>
+    request<{ ok: boolean; disabled_tools: string[] }>("/api/v1/chat/tools/config", {
+      method: "PUT",
+      body: JSON.stringify({ disabled_tools: disabledTools }),
+    }),
+  listMcpServers: () => request<McpServerItem[]>("/api/v1/mcp/servers"),
+  createMcpServer: (payload: {
+    name: string;
+    transport: McpTransport;
+    command?: string | null;
+    args?: string[];
+    url?: string | null;
+    env?: Record<string, string>;
+    headers?: Record<string, string>;
+    enabled?: boolean;
+    tool_mode?: "read" | "write";
+  }) =>
+    request<McpServerItem>("/api/v1/mcp/servers", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateMcpServer: (
+    id: string,
+    payload: Partial<{
+      name: string;
+      enabled: boolean;
+      tool_mode: "read" | "write";
+      command: string | null;
+      args: string[];
+      url: string | null;
+    }>
+  ) =>
+    request<McpServerItem>(`/api/v1/mcp/servers/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteMcpServer: (id: string) =>
+    request<void>(`/api/v1/mcp/servers/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  discoverMcpServer: (id: string) =>
+    request<McpServerItem>(`/api/v1/mcp/servers/${encodeURIComponent(id)}/discover`, {
+      method: "POST",
+    }),
+  resolveChatToolApproval: (
+    convId: string,
+    approvalId: string,
+    payload: { decision: "approve" | "reject"; auto_approve_writes?: boolean }
+  ) =>
+    request<{
+      ok: boolean;
+      approval_id: string;
+      decision: string;
+      auto_approve_writes: boolean;
+    }>(
+      `/api/v1/chat/conversations/${encodeURIComponent(convId)}/tool-approvals/${encodeURIComponent(approvalId)}`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
   listChatConversations: () => request<ChatConversation[]>("/api/v1/chat/conversations"),
   createChatConversation: (payload?: {
     title?: string;
@@ -988,6 +1059,8 @@ export const api = {
     model?: string | null;
     system_prompt?: string | null;
     temperature?: number;
+    agent_enabled?: boolean;
+    auto_approve_writes?: boolean;
   }) =>
     request<ChatConversation>("/api/v1/chat/conversations", {
       method: "POST",
@@ -996,7 +1069,17 @@ export const api = {
   updateChatConversation: (
     id: string,
     payload: Partial<
-      Pick<ChatConversation, "title" | "provider_id" | "model" | "system_prompt" | "temperature" | "pinned">
+      Pick<
+        ChatConversation,
+        | "title"
+        | "provider_id"
+        | "model"
+        | "system_prompt"
+        | "temperature"
+        | "pinned"
+        | "agent_enabled"
+        | "auto_approve_writes"
+      >
     >
   ) =>
     request<ChatConversation>(`/api/v1/chat/conversations/${id}`, {
@@ -1015,6 +1098,61 @@ export const api = {
     request<{ doc_id: string; rel_path: string }>(`/api/v1/chat/conversations/${id}/export-note`, {
       method: "POST",
     }),
+
+  // --- v0.2.0: Long-Term Personal Memory ---
+  listMemories: (params?: { category?: string; q?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.category && params.category !== "all") qs.set("category", params.category);
+    if (params?.q?.trim()) qs.set("q", params.q.trim());
+    if (params?.limit) qs.set("limit", String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return request<UserMemory[]>(`/api/v1/memories${suffix}`);
+  },
+  createMemory: (payload: {
+    category: MemoryCategory;
+    content: string;
+    tags?: string[];
+    importance?: number;
+    pinned?: boolean;
+  }) =>
+    request<UserMemory>("/api/v1/memories", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateMemory: (
+    id: string,
+    payload: Partial<Pick<UserMemory, "category" | "content" | "tags" | "importance" | "pinned">>
+  ) =>
+    request<UserMemory>(`/api/v1/memories/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteMemory: (id: string) =>
+    request<void>(`/api/v1/memories/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  syncMemoriesObsidian: () =>
+    request<MemorySyncResult>("/api/v1/memories/sync-obsidian", { method: "POST" }),
+  listMemoryEpisodes: (q?: string) =>
+    request<MemoryEpisode[]>(
+      `/api/v1/memories/episodes${q?.trim() ? `?q=${encodeURIComponent(q.trim())}` : ""}`
+    ),
+  deleteMemoryEpisode: (id: string) =>
+    request<void>(`/api/v1/memories/episodes/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  hybridSearchMemories: (q: string, limit = 12) =>
+    request<HybridSearchResponse>(
+      `/api/v1/memories/hybrid-search?q=${encodeURIComponent(q)}&limit=${limit}`
+    ),
+  getEmbeddingConfig: () => request<EmbeddingConfig>("/api/v1/memories/embedding-config"),
+  updateEmbeddingConfig: (payload: {
+    enabled: boolean;
+    provider_id?: string | null;
+    model?: string | null;
+  }) =>
+    request<EmbeddingConfig>("/api/v1/memories/embedding-config", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  reindexMemoryVectors: () =>
+    request<{ indexed: number }>("/api/v1/memories/reindex-vectors", { method: "POST" }),
 
   // --- Phase 5: Lightweight K12 Study Companion ---
   getStudyOverview: (profileId?: string) =>
@@ -1334,6 +1472,10 @@ export interface ChatStreamCallbacks {
     provider_id: string;
     provider_name: string;
     model: string;
+    agent_enabled?: boolean;
+    auto_approve_writes?: boolean;
+    tools_fallback?: boolean;
+    tools_fallback_reason?: string | null;
     failover_from?: string | null;
     failover_reason?: string | null;
     auto_compacted?: boolean;
@@ -1342,6 +1484,9 @@ export interface ChatStreamCallbacks {
   }) => void;
   onReasoning?: (text: string) => void;
   onDelta?: (text: string) => void;
+  onToolCall?: (tc: ChatToolCallRecord) => void;
+  onToolApprovalRequired?: (tc: ChatToolCallRecord & { approval_id: string }) => void;
+  onToolResult?: (tc: ChatToolCallRecord) => void;
   onDone?: (message: ChatMessage) => void;
   onError?: (message: string) => void;
 }
@@ -1355,6 +1500,9 @@ export async function streamChatTurn(
     system_prompt?: string | null;
     temperature?: number;
     regenerate?: boolean;
+    agent_enabled?: boolean;
+    auto_approve_writes?: boolean;
+    images?: ChatImageInput[];
   },
   callbacks: ChatStreamCallbacks,
   signal?: AbortSignal
@@ -1414,6 +1562,9 @@ export async function streamChatTurn(
       if (evt === "meta") callbacks.onMeta?.(parsed);
       else if (evt === "reasoning") callbacks.onReasoning?.(String(parsed.text || ""));
       else if (evt === "delta") callbacks.onDelta?.(String(parsed.text || ""));
+      else if (evt === "tool_call") callbacks.onToolCall?.(parsed);
+      else if (evt === "tool_approval_required") callbacks.onToolApprovalRequired?.(parsed);
+      else if (evt === "tool_result") callbacks.onToolResult?.(parsed);
       else if (evt === "done" && parsed.message) callbacks.onDone?.(parsed.message);
       else if (evt === "error") callbacks.onError?.(String(parsed.message || "Stream error"));
     } catch {

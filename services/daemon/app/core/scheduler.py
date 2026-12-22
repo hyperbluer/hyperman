@@ -16,6 +16,7 @@ from app.core.backup import run_git_backup, run_sqlite_snapshot
 from app.core.brief_engine import generate_morning_brief
 from app.core.ids import utc_now_iso
 from app.core.invest_engine import sync_market_news
+from app.core.memory_engine import generate_daily_episode_summary, sync_memories_to_obsidian
 from app.core.notifier import dispatch_notification
 from app.core.telemetry import send_anonymous_ping
 from app.db.database import get_session_factory
@@ -147,6 +148,25 @@ async def run_wechat_poller_watchdog_job() -> None:
     wechat_clawbot.ensure_alive()
 
 
+async def run_evening_memory_digest_job() -> None:
+    """Daily evening job: record episodic digest and sync Memory.md to Obsidian."""
+    factory = get_session_factory()
+    with factory() as db:
+        try:
+            ep = generate_daily_episode_summary(db)
+            if ep is not None:
+                await event_hub.broadcast(
+                    "memories.updated", {"action": "episode_digest", "id": ep.id}
+                )
+        except Exception as exc:
+            logger.warning("Daily episodic digest failed: %s", exc)
+        if settings.obsidian_vault_path:
+            try:
+                sync_memories_to_obsidian(db)
+            except Exception as exc:
+                logger.debug("Scheduled Memory.md sync skipped: %s", exc)
+
+
 class DaemonScheduler:
     def __init__(self) -> None:
         self._scheduler: AsyncIOScheduler | None = None
@@ -181,6 +201,17 @@ class DaemonScheduler:
             hour=0,
             minute=30,
             id="morning_brief",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=3600,
+        )
+        # Evening episodic digest + Memory.md sync at 22:30 CST (14:30 UTC)
+        scheduler.add_job(
+            run_evening_memory_digest_job,
+            trigger="cron",
+            hour=14,
+            minute=30,
+            id="evening_memory_digest",
             replace_existing=True,
             coalesce=True,
             misfire_grace_time=3600,
