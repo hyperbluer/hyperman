@@ -249,6 +249,11 @@ fn install_macos_dmg_and_restart(app: &AppHandle, dmg_path: &Path) -> Result<Str
     daemon_health::stop_managed_sidecar(app);
 
     let pid = std::process::id();
+    let plist_path = dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Library")
+        .join("LaunchAgents")
+        .join("com.hyperman.daemon.plist");
     let script_path = std::env::temp_dir().join(format!("hyperman_apply_update_{stamp}.sh"));
     let script_body = format!(
         r#"#!/bin/sh
@@ -257,6 +262,8 @@ SRC="{src}"
 DST="{dst}"
 MNT="{mnt}"
 DMG="{dmg}"
+PLIST="{plist}"
+UID_NUM="$(/usr/bin/id -u)"
 SELF="$0"
 
 i=0
@@ -265,11 +272,26 @@ while kill -0 "$PID" 2>/dev/null && [ "$i" -lt 80 ]; do
   i=$((i + 1))
 done
 
+# Stop launchd 7x24 daemon & any lingering app-embedded daemon so the new binary is loaded after swap
+HAS_PLIST=0
+if [ -f "$PLIST" ]; then
+  HAS_PLIST=1
+  /bin/launchctl bootout "gui/$UID_NUM" "$PLIST" >/dev/null 2>&1 || true
+fi
+/usr/bin/pkill -f "Hyperman.app/Contents/MacOS/hyperman-daemon" >/dev/null 2>&1 || true
+sleep 0.3
+
 rm -rf "$DST"
 /usr/bin/ditto "$SRC" "$DST"
 /usr/bin/xattr -dr com.apple.quarantine "$DST" 2>/dev/null || true
 /usr/bin/hdiutil detach "$MNT" -force >/dev/null 2>&1 || true
 rm -rf "$MNT" "$DMG" "$SELF"
+
+if [ "$HAS_PLIST" -eq 1 ] && [ -f "$PLIST" ]; then
+  /bin/launchctl bootstrap "gui/$UID_NUM" "$PLIST" >/dev/null 2>&1 || true
+  sleep 0.5
+fi
+
 /usr/bin/open -n "$DST"
 "#,
         pid = pid,
@@ -277,6 +299,7 @@ rm -rf "$MNT" "$DMG" "$SELF"
         dst = target_app.display(),
         mnt = mount_dir.display(),
         dmg = dmg_path.display(),
+        plist = plist_path.display(),
     );
 
     std::fs::write(&script_path, script_body)
@@ -318,6 +341,8 @@ fn install_windows_exe_and_restart(app: &AppHandle, exe_path: &Path) -> Result<S
     let pid = std::process::id();
     let ps_script = format!(
         "$p = {pid}; while (Get-Process -Id $p -ErrorAction SilentlyContinue) {{ Start-Sleep -Milliseconds 200 }}; \
+         Get-Process -Name 'hyperman-daemon*' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; \
+         Start-Sleep -Milliseconds 400; \
          Start-Process -FilePath '{installer}' -ArgumentList '/S' -Wait; \
          Remove-Item -Force '{installer}' -ErrorAction SilentlyContinue; \
          if (Test-Path '{app_exe}') {{ Start-Process -FilePath '{app_exe}' }}",

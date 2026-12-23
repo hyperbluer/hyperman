@@ -3,7 +3,10 @@ use std::{
     fs::{self, OpenOptions},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+    },
     time::Duration,
 };
 use tauri::{AppHandle, Manager};
@@ -42,9 +45,107 @@ fn find_available_port(start: u16) -> Option<u16> {
 }
 
 static SIDECAR_LAUNCH_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static STALE_DAEMON_RESTARTED: AtomicBool = AtomicBool::new(false);
 
 fn sidecar_launch_lock() -> &'static tokio::sync::Mutex<()> {
     SIDECAR_LAUNCH_LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn parse_semver_tuple(raw: &str) -> Option<(u32, u32, u32)> {
+    let clean = raw.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split('-').next().unwrap_or(clean);
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u32>().ok()?;
+    let minor = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
+    Some((major, minor, patch))
+}
+
+fn is_version_older(running: &str, expected: &str) -> bool {
+    match (parse_semver_tuple(running), parse_semver_tuple(expected)) {
+        (Some(r), Some(e)) => r < e,
+        _ => false,
+    }
+}
+
+async fn fetch_url_health_version(base_url: &str) -> Option<String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .no_proxy()
+        .build()
+        .ok()?;
+    let url = format!("{}/api/v1/health", base_url.trim_end_matches('/'));
+    let resp = client.get(&url).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let val = resp.json::<serde_json::Value>().await.ok()?;
+    val.get("version").and_then(|v| v.as_str()).map(String::from)
+}
+
+async fn restart_stale_local_daemon(app: &AppHandle, target_url: &str) -> bool {
+    stop_managed_sidecar(app);
+
+    #[cfg(target_os = "macos")]
+    {
+        let plist_path = launchd_plist_path();
+        if plist_path.is_file() {
+            let uid = current_uid();
+            let gui_domain = format!("gui/{uid}");
+            let plist_str = plist_path.display().to_string();
+            let _ = Command::new("/bin/launchctl")
+                .args(["bootout", &gui_domain, &plist_str])
+                .output();
+            let _ = Command::new("/usr/bin/pkill")
+                .args(["-f", "Hyperman.app/Contents/MacOS/hyperman-daemon"])
+                .output();
+            tokio::time::sleep(Duration::from_millis(450)).await;
+            let _ = Command::new("/bin/launchctl")
+                .args(["bootstrap", &gui_domain, &plist_str])
+                .output();
+            for _ in 0..25 {
+                if is_url_healthy(target_url).await {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            return is_url_healthy(target_url).await;
+        }
+
+        // Non-launchd orphan sidecar from older app version
+        let _ = Command::new("/usr/bin/pkill")
+            .args(["-f", "Hyperman.app/Contents/MacOS/hyperman-daemon"])
+            .output();
+        for _ in 0..10 {
+            if !is_url_healthy(target_url).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        return false;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill")
+            .args(["/F", "/IM", "hyperman-daemon.exe"])
+            .creation_flags(0x08000000)
+            .output();
+        for _ in 0..10 {
+            if !is_url_healthy(target_url).await {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        return false;
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = target_url;
+        false
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -369,8 +470,27 @@ pub async fn ensure_local_daemon(app: &AppHandle) -> Result<bool, String> {
     let mut port = normalize_local_port(cfg.local_port);
     let mut target_url = local_daemon_url(port);
 
+    let mut did_stale_restart = false;
     if is_url_healthy(&target_url).await {
-        return Ok(true);
+        let app_ver = env!("CARGO_PKG_VERSION");
+        if !STALE_DAEMON_RESTARTED.load(Ordering::SeqCst) {
+            if let Some(running_ver) = fetch_url_health_version(&target_url).await {
+                if is_version_older(&running_ver, app_ver) {
+                    STALE_DAEMON_RESTARTED.store(true, Ordering::SeqCst);
+                    did_stale_restart = true;
+                    let restarted = restart_stale_local_daemon(app, &target_url).await;
+                    if restarted {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.eval("window.location.reload()");
+                        }
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        if is_url_healthy(&target_url).await {
+            return Ok(true);
+        }
     }
 
     let sidecar = match find_sidecar_binary() {
@@ -458,6 +578,11 @@ pub async fn ensure_local_daemon(app: &AppHandle) -> Result<bool, String> {
     // Wait up to 14s for embedded Python sidecar cold start (fail fast if process exited early)
     for _ in 0..40 {
         if is_url_healthy(&target_url).await {
+            if did_stale_restart {
+                if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.eval("window.location.reload()");
+                }
+            }
             return Ok(true);
         }
         if let Some(state) = app.try_state::<SidecarState>() {
@@ -865,4 +990,18 @@ pub fn spawn_startup_daemon_bootstrap(app: AppHandle) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semver_comparison_handles_prefixes_and_prerelease() {
+        assert!(is_version_older("0.2.0", "0.3.0"));
+        assert!(is_version_older("v0.2.9", "0.3.0"));
+        assert!(is_version_older("0.3.0", "0.3.1"));
+        assert!(!is_version_older("0.3.0", "0.3.0"));
+        assert!(!is_version_older("0.4.0", "0.3.0"));
+    }
 }
