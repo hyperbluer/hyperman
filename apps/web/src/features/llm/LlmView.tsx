@@ -8,6 +8,7 @@ import {
   SlidersHorizontal,
   Sparkles,
 } from "lucide-react";
+import { LlmFeatureRoutingPanel } from "@/features/llm/LlmFeatureRoutingPanel";
 import { LlmHistoryPanel } from "@/features/llm/LlmHistoryPanel";
 import { formatTokens, LlmUsagePanel } from "@/features/llm/LlmUsagePanel";
 import { LlmConfigPanel } from "@/features/settings/LlmConfigPanel";
@@ -15,7 +16,7 @@ import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { ActiveDefaultLlm, LlmUsageSummary, ModuleId } from "@/lib/types";
 
-type LlmTab = "config" | "usage" | "history";
+type LlmTab = "config" | "routing" | "usage" | "history";
 
 interface Props {
   refreshSignal: number;
@@ -134,7 +135,7 @@ export function LlmView({ refreshSignal, onNavigate }: Props) {
         </div>
       )}
 
-      {/* 3 Main Tabs */}
+      {/* Main Tabs */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800/90 pb-2">
         <button
           type="button"
@@ -147,6 +148,18 @@ export function LlmView({ refreshSignal, onNavigate }: Props) {
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
           {tx("模型与接口配置", "Providers & Models")}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("routing")}
+          className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-medium transition ${
+            activeTab === "routing"
+              ? "bg-indigo-600 text-white shadow-sm"
+              : "border border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:text-slate-100"
+          }`}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          {tx("AI 自动赋能模块", "AI Module Routing")}
         </button>
         <button
           type="button"
@@ -175,6 +188,12 @@ export function LlmView({ refreshSignal, onNavigate }: Props) {
       </div>
 
       {activeTab === "config" && <LlmConfigPanel onChanged={() => void loadOverview()} />}
+      {activeTab === "routing" && (
+        <LlmFeatureRoutingPanel
+          refreshSignal={refreshSignal}
+          onChanged={() => void loadOverview()}
+        />
+      )}
       {activeTab === "usage" && (
         <LlmUsagePanel refreshSignal={refreshSignal} onJumpHistory={handleJumpHistory} />
       )}

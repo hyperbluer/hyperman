@@ -72,6 +72,18 @@ def init_database(db_path: Path | None = None) -> Engine:
         if "tool_calls_json" not in msg_cols:
             conn.execute(text("ALTER TABLE chat_messages ADD COLUMN tool_calls_json TEXT"))
 
+        routine_cols = {
+            row[1]
+            for row in conn.execute(text("PRAGMA table_info(agent_routines)")).fetchall()
+        }
+        if routine_cols and "kind" not in routine_cols:
+            conn.execute(
+                text(
+                    "ALTER TABLE agent_routines "
+                    "ADD COLUMN kind VARCHAR(32) NOT NULL DEFAULT 'ai_agent'"
+                )
+            )
+
         conn.execute(
             text(
                 """

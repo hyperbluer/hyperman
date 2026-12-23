@@ -35,20 +35,31 @@ import {
 import { LOCALE_OPTIONS, useI18n, type TranslationKey } from "@/lib/i18n";
 import { THEME_OPTIONS, useTheme } from "@/lib/theme";
 import type {
-  BackupLogItem,
   BackupSnapshotItem,
   DesktopConnectionStatus,
   HealthResponse,
+  ModuleId,
   PairingInfo,
   ServerTestResult,
   SettingsPayload,
   UiTheme,
   WeChatClawBotStatus,
   WeChatQrPayload,
+  WorkspacePresetId,
 } from "@/lib/types";
+import {
+  CORE_LOCKED_MODULES,
+  detectWorkspacePreset,
+  hiddenModulesForPreset,
+  TOGGLEABLE_MODULES,
+  WORKSPACE_PRESETS,
+} from "@/lib/workspace";
 
 interface Props {
   health: HealthResponse | null;
+  workspacePreset?: WorkspacePresetId;
+  hiddenModules?: ModuleId[];
+  onUpdateWorkspace?: (preset: WorkspacePresetId, hiddenModules: ModuleId[]) => Promise<void> | void;
   onTokenChanged: () => void;
 }
 
@@ -62,7 +73,13 @@ const THEME_CARD_META: Record<
   cozy: { nameKey: "theme.cozy", descKey: "theme.cozyDesc", icon: Heart },
 };
 
-export function SettingsView({ health, onTokenChanged }: Props) {
+export function SettingsView({
+  health,
+  workspacePreset = "all",
+  hiddenModules = [],
+  onUpdateWorkspace,
+  onTokenChanged,
+}: Props) {
   const { locale, setLocale, t, tx } = useI18n();
   const { theme, setTheme } = useTheme();
 
@@ -78,8 +95,8 @@ export function SettingsView({ health, onTokenChanged }: Props) {
   });
   const [tokenInput, setTokenInput] = useState(getStoredToken());
   const [pairing, setPairing] = useState<PairingInfo | null>(null);
-  const [backupLogs, setBackupLogs] = useState<BackupLogItem[]>([]);
   const [backupSnapshots, setBackupSnapshots] = useState<BackupSnapshotItem[]>([]);
+  const [snapshotDateFilter, setSnapshotDateFilter] = useState("");
   const [backupBusy, setBackupBusy] = useState(false);
   const importFileRef = useRef<HTMLInputElement | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -124,16 +141,14 @@ export function SettingsView({ health, onTokenChanged }: Props) {
       }
     }
     try {
-      const [cfg, pair, logs, snaps, wx] = await Promise.all([
+      const [cfg, pair, snaps, wx] = await Promise.all([
         api.getSettings(),
         api.getPairingInfo(),
-        api.listBackupLogs(),
         api.listBackupSnapshots(),
         api.getWeChatStatus(),
       ]);
       setForm(cfg);
       setPairing(pair);
-      setBackupLogs(logs);
       setBackupSnapshots(snaps);
       setWxStatus(wx);
     } catch (err) {
@@ -242,6 +257,8 @@ export function SettingsView({ health, onTokenChanged }: Props) {
         ...form,
         ui_locale: locale,
         ui_theme: theme,
+        workspace_preset: workspacePreset,
+        hidden_modules: hiddenModules,
       });
       setNotice(t("settings.saved"));
       await loadAll();
@@ -256,11 +273,7 @@ export function SettingsView({ health, onTokenChanged }: Props) {
     try {
       await api.runBackup();
       setNotice(tx("备份完成。", "Backup completed."));
-      const [logs, snaps] = await Promise.all([
-        api.listBackupLogs(),
-        api.listBackupSnapshots(),
-      ]);
-      setBackupLogs(logs);
+      const snaps = await api.listBackupSnapshots();
       setBackupSnapshots(snaps);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err));
@@ -523,6 +536,110 @@ export function SettingsView({ health, onTokenChanged }: Props) {
                     <p className="text-[11px] leading-snug text-slate-400">{t(meta.descKey)}</p>
                   </div>
                 </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Modular Workspace Presets & Per-Module Visibility (v0.3.0 P0-3) */}
+      <section className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">
+              {tx("工作台模块显隐 & 场景预设", "Modular Workspace & Role Presets")}
+            </h2>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              {tx(
+                "按你的使用场景一键精简侧边栏与首页驾驶舱；隐藏模块仅收起界面入口，所有历史数据 100% 保留且随时可恢复。",
+                "Tailor your sidebar and Today Cockpit by role preset or individual switches. Hiding a module never deletes data."
+              )}
+            </p>
+          </div>
+          {hiddenModules.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void onUpdateWorkspace?.("all", [])}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:border-indigo-500/50 hover:text-indigo-200"
+            >
+              {tx("恢复全部显示", "Show All Modules")}
+            </button>
+          )}
+        </div>
+
+        {/* Role Presets */}
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+          {WORKSPACE_PRESETS.map((preset) => {
+            const active = workspacePreset === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() =>
+                  void onUpdateWorkspace?.(preset.id, hiddenModulesForPreset(preset.id))
+                }
+                className={`flex flex-col gap-1 rounded-xl border p-3 text-left transition ${
+                  active
+                    ? "border-indigo-500 bg-indigo-500/15 text-indigo-200"
+                    : "border-slate-800 bg-slate-950/60 text-slate-300 hover:border-slate-700"
+                }`}
+              >
+                <div className="flex items-center justify-between text-xs font-semibold">
+                  <span className={active ? "text-indigo-200" : "text-slate-100"}>
+                    {tx(preset.zh, preset.en)}
+                  </span>
+                  {active && <Check className="h-3.5 w-3.5 text-indigo-400" />}
+                </div>
+                <p className="text-[10px] leading-snug text-slate-400">
+                  {tx(preset.descZh, preset.descEn)}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Per-Module Switches */}
+        <div className="space-y-2 border-t border-slate-800/80 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            <span>{tx("逐项模块开关", "Individual Module Visibility")}</span>
+            <span className="text-[10px] text-slate-500">
+              {tx(
+                `核心模块固定保留：今日驾驶舱 / AI 对话 / 大模型配置 / 系统设置 / 关于 (${CORE_LOCKED_MODULES.length} 项)`,
+                `Always visible core: Today / AI Chat / LLM / Settings / About (${CORE_LOCKED_MODULES.length})`
+              )}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {TOGGLEABLE_MODULES.map((mod) => {
+              const visible = !hiddenModules.includes(mod.id);
+              return (
+                <label
+                  key={mod.id}
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-2.5 text-xs transition ${
+                    visible
+                      ? "border-slate-800 bg-slate-950/70 hover:border-slate-700"
+                      : "border-slate-900 bg-slate-950/35 opacity-60"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={visible}
+                    onChange={() => {
+                      const nextHidden = visible
+                        ? [...hiddenModules, mod.id]
+                        : hiddenModules.filter((x) => x !== mod.id);
+                      const nextPreset = detectWorkspacePreset(nextHidden);
+                      void onUpdateWorkspace?.(nextPreset, nextHidden);
+                    }}
+                    className="mt-0.5 h-3.5 w-3.5 accent-indigo-500"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-slate-100">{tx(mod.zh, mod.en)}</div>
+                    <div className="mt-0.5 text-[10px] leading-snug text-slate-400">
+                      {tx(mod.descZh, mod.descEn)}
+                    </div>
+                  </div>
+                </label>
               );
             })}
           </div>
@@ -1177,85 +1294,110 @@ export function SettingsView({ health, onTokenChanged }: Props) {
           {health?.last_backup_at ?? tx("尚未执行", "Never")}
         </div>
 
-        {/* Snapshot files with download & one-click restore */}
-        <div className="space-y-1.5">
-          <div className="text-[11px] font-medium text-slate-300">
-            {tx(
-              `本地快照文件（共 ${backupSnapshots.length} 份，恢复前自动备份当前数据）`,
-              `Local Snapshots (${backupSnapshots.length} files, auto-backed-up before restore)`
-            )}
-          </div>
-          {backupSnapshots.length === 0 ? (
-            <div className="rounded-lg bg-slate-950/50 px-3 py-2 text-xs text-slate-500">
-              {tx("暂无本地快照，点击右上角「立即执行数据备份」即可创建。", "No local snapshots yet. Click Run Backup Now to create one.")}
-            </div>
-          ) : (
-            backupSnapshots.slice(0, 10).map((snap) => (
-              <div
-                key={snap.filename}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-slate-200">{snap.filename}</span>
-                  <span className="text-slate-500">{snap.size_kb} KB</span>
-                  <span className="text-slate-500">
-                    {snap.created_at.replace("T", " ").slice(0, 19)}
-                  </span>
+        {/* Snapshot files with 7-day default & date query filter (operation logs hidden) */}
+        {(() => {
+          const toLocalYmd = (iso: string): string => {
+            const d = new Date(iso);
+            if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
+            const pad = (n: number) => String(n).padStart(2, "0");
+            return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+          };
+          const cutoffMs = Date.now() - 7 * 24 * 60 * 60 * 1000;
+          const filteredSnapshots = backupSnapshots.filter((snap) => {
+            if (snapshotDateFilter) {
+              return (
+                toLocalYmd(snap.created_at) === snapshotDateFilter ||
+                snap.created_at.slice(0, 10) === snapshotDateFilter ||
+                snap.filename.includes(snapshotDateFilter)
+              );
+            }
+            const t = new Date(snap.created_at).getTime();
+            return Number.isNaN(t) ? true : t >= cutoffMs;
+          });
+          return (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] font-medium text-slate-300">
+                  {snapshotDateFilter
+                    ? tx(
+                        `${snapshotDateFilter} 快照（共 ${filteredSnapshots.length} 份，总计 ${backupSnapshots.length} 份；恢复前自动备份当前数据）`,
+                        `Snapshots on ${snapshotDateFilter} (${filteredSnapshots.length} / ${backupSnapshots.length} total)`
+                      )
+                    : tx(
+                        `近 7 天本地快照（显示 ${filteredSnapshots.length} 份，总计 ${backupSnapshots.length} 份；恢复前自动备份当前数据）`,
+                        `Last 7 days snapshots (${filteredSnapshots.length} shown / ${backupSnapshots.length} total)`
+                      )}
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={backupBusy}
-                    onClick={() => void handleDownloadSnapshot(snap.filename)}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 disabled:opacity-50"
-                  >
-                    <Download className="h-3 w-3" /> {tx("下载", "Download")}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={backupBusy}
-                    onClick={() => void handleRestoreSnapshot(snap.filename)}
-                    className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
-                  >
-                    <RotateCcw className="h-3 w-3" /> {tx("恢复", "Restore")}
-                  </button>
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  <label className="inline-flex items-center gap-1.5 text-slate-400">
+                    <span>{tx("按日期查询：", "Date:")}</span>
+                    <input
+                      type="date"
+                      value={snapshotDateFilter}
+                      onChange={(e) => setSnapshotDateFilter(e.target.value)}
+                      className="rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-200 outline-none focus:border-indigo-500"
+                    />
+                  </label>
+                  {snapshotDateFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setSnapshotDateFilter("")}
+                      className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:border-indigo-500/50 hover:text-indigo-200"
+                    >
+                      {tx("近 7 天", "Last 7d")}
+                    </button>
+                  )}
                 </div>
               </div>
-            ))
-          )}
-        </div>
-
-        {/* Backup & restore operation logs */}
-        {backupLogs.length > 0 && (
-          <div className="space-y-1.5 border-t border-slate-800 pt-2.5">
-            <div className="text-[11px] font-medium text-slate-400">
-              {tx("操作日志", "Operation Logs")}
-            </div>
-            {backupLogs.map((log) => (
-              <div
-                key={log.id}
-                className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
-              >
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] ${
-                      log.status === "success"
-                        ? "bg-emerald-500/20 text-emerald-300"
-                        : "bg-rose-500/20 text-rose-300"
-                    }`}
-                  >
-                    {log.status}
-                  </span>
-                  <span className="font-mono text-slate-300">{log.backup_type}</span>
-                  <span className="text-slate-400">{log.detail}</span>
+              {filteredSnapshots.length === 0 ? (
+                <div className="rounded-lg bg-slate-950/50 px-3 py-2 text-xs text-slate-500">
+                  {snapshotDateFilter
+                    ? tx(
+                        `${snapshotDateFilter} 暂无快照记录，可切换其他日期或点击「近 7 天」查看。`,
+                        `No snapshots found for ${snapshotDateFilter}.`
+                      )
+                    : tx(
+                        "近 7 天暂无本地快照，点击右上角「立即执行数据备份」即可创建，或指定历史日期查询。",
+                        "No local snapshots in the last 7 days. Click Run Backup Now or pick a specific date."
+                      )}
                 </div>
-                <span className="text-slate-500">
-                  {log.created_at.replace("T", " ").slice(0, 19)}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
+              ) : (
+                filteredSnapshots.map((snap) => (
+                  <div
+                    key={snap.filename}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-3 py-2 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-slate-200">{snap.filename}</span>
+                      <span className="text-slate-500">{snap.size_kb} KB</span>
+                      <span className="text-slate-500">
+                        {snap.created_at.replace("T", " ").slice(0, 19)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={backupBusy}
+                        onClick={() => void handleDownloadSnapshot(snap.filename)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 disabled:opacity-50"
+                      >
+                        <Download className="h-3 w-3" /> {tx("下载", "Download")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={backupBusy}
+                        onClick={() => void handleRestoreSnapshot(snap.filename)}
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-3 w-3" /> {tx("恢复", "Restore")}
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          );
+        })()}
       </section>
     </div>
   );

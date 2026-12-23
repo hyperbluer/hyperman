@@ -286,6 +286,16 @@ class ObsidianDocUpdate(BaseModel):
     body: str | None = None
 
 
+class ObsidianFolderCreate(BaseModel):
+    path: str = Field(min_length=1, max_length=160)
+
+
+class ObsidianFolderResponse(BaseModel):
+    path: str
+    rel_path: str
+    created: bool = True
+
+
 # --- Search ---
 class SearchResultItem(BaseModel):
     kind: Literal[
@@ -328,11 +338,15 @@ class SettingsPayload(BaseModel):
     telemetry_enabled: bool = True
     ui_locale: Literal["zh-CN", "en-US", "zh-TW"] = "zh-CN"
     ui_theme: Literal["default", "light", "scifi", "cozy"] = "default"
+    workspace_preset: Literal["all", "work", "invest", "family", "dev", "custom"] = "all"
+    hidden_modules: list[str] = Field(default_factory=list)
 
 
 class UiPreferencesPatch(BaseModel):
     ui_locale: Literal["zh-CN", "en-US", "zh-TW"] | None = None
     ui_theme: Literal["default", "light", "scifi", "cozy"] | None = None
+    workspace_preset: Literal["all", "work", "invest", "family", "dev", "custom"] | None = None
+    hidden_modules: list[str] | None = None
 
 
 class PairingInfoResponse(BaseModel):
@@ -601,6 +615,13 @@ class InvestEventResponse(BaseModel):
     ai_impact_analysis: str | None = None
     notified: bool
     created_at: str
+
+
+class InvestEventPageResponse(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    items: list[InvestEventResponse] = Field(default_factory=list)
 
 
 class InvestPlanCreate(BaseModel):
@@ -995,6 +1016,13 @@ class LlmStatelessModelsFetchRequest(BaseModel):
     api_key: str | None = None
 
 
+class LlmStatelessTestRequest(BaseModel):
+    protocol: LlmProtocol = "openai_compatible"
+    base_url: str = Field(min_length=4)
+    api_key: str | None = None
+    model: str = Field(min_length=1, max_length=160)
+
+
 class LlmModelsFetchResponse(BaseModel):
     ok: bool
     models: list[str] = Field(default_factory=list)
@@ -1266,6 +1294,21 @@ class ChatImageInput(BaseModel):
     name: str | None = Field(default=None, max_length=128)
 
 
+class ChatDocAttachmentInput(BaseModel):
+    filename: str = Field(min_length=1, max_length=180)
+    content: str = Field(min_length=1)
+    char_count: int = Field(default=0, ge=0)
+
+
+class ChatDocExtractResponse(BaseModel):
+    filename: str
+    file_ext: str
+    char_count: int
+    truncated: bool = False
+    parser_engine: str = "plain"
+    extracted_text: str
+
+
 class ChatStreamRequest(BaseModel):
     content: str = Field(min_length=1)
     provider_id: str | None = None
@@ -1275,7 +1318,9 @@ class ChatStreamRequest(BaseModel):
     regenerate: bool = False
     agent_enabled: bool | None = None
     auto_approve_writes: bool | None = None
+    rag_enabled: bool = False
     images: list[ChatImageInput] = Field(default_factory=list)
+    attachments: list[ChatDocAttachmentInput] = Field(default_factory=list)
 
 
 class ChatToolApprovalRequest(BaseModel):
@@ -1725,3 +1770,253 @@ class StudyOverviewResponse(BaseModel):
     unmastered_mistakes: int = 0
     due_review_mistakes: int = 0
     weak_points: list[dict[str, Any]] = Field(default_factory=list)
+
+
+# --- v0.3.0 Web Search & Reading (P0-2) ---
+
+
+class WebSearchProviderStatus(BaseModel):
+    id: str
+    label: str
+    description: str
+    requires_key: bool = False
+    configured: bool = False
+    key_preview: str | None = None
+
+
+class WebSearchConfigResponse(BaseModel):
+    provider: str = "auto"
+    searxng_url: str = ""
+    max_results: int = 5
+    fetch_timeout_s: float = 15.0
+    max_page_chars: int = 10000
+    providers: list[WebSearchProviderStatus] = Field(default_factory=list)
+
+
+class WebSearchConfigUpdate(BaseModel):
+    provider: Literal[
+        "auto",
+        "baidu",
+        "bocha",
+        "zhipu",
+        "tavily",
+        "brave",
+        "searxng",
+        "bing_cn",
+        "bing_rss",
+        "duckduckgo",
+    ] | None = None
+    searxng_url: str | None = None
+    max_results: int | None = Field(default=None, ge=1, le=10)
+    fetch_timeout_s: float | None = Field(default=None, ge=5.0, le=45.0)
+    max_page_chars: int | None = Field(default=None, ge=1500, le=30000)
+    api_keys: dict[str, str | None] | None = None
+
+
+class WebSearchTestRequest(BaseModel):
+    query: str = Field(default="Hyperman AI workbench", min_length=1, max_length=200)
+    max_results: int = Field(default=3, ge=1, le=10)
+    provider: str | None = None
+
+
+# --- v0.3.0 Personal Routines / Scheduled AI Automations (P0-1) ---
+
+
+class RoutineCreate(BaseModel):
+    kind: Literal["ai_agent", "system_morning_brief"] = "ai_agent"
+    name: str = Field(min_length=1, max_length=160)
+    description: str | None = None
+    prompt: str = Field(min_length=1)
+    cron_expr: str = Field(min_length=9, max_length=128)
+    timezone: str | None = None
+    enabled: bool = True
+    allow_write_tools: bool = False
+    allowed_write_tools: list[str] = Field(default_factory=list)
+    channels: list[str] = Field(default_factory=lambda: ["desktop"])
+    obsidian_subdir: str = Field(default="Routines", max_length=100)
+    provider_id: str | None = None
+    model: str | None = None
+    max_steps: int = Field(default=5, ge=1, le=8)
+
+
+class RoutineUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    description: str | None = None
+    prompt: str | None = Field(default=None, min_length=1)
+    cron_expr: str | None = Field(default=None, min_length=9, max_length=128)
+    timezone: str | None = None
+    enabled: bool | None = None
+    allow_write_tools: bool | None = None
+    allowed_write_tools: list[str] | None = None
+    channels: list[str] | None = None
+    obsidian_subdir: str | None = Field(default=None, max_length=100)
+    provider_id: str | None = None
+    model: str | None = None
+    max_steps: int | None = Field(default=None, ge=1, le=8)
+
+
+class RoutineResponse(BaseModel):
+    id: str
+    kind: Literal["ai_agent", "system_morning_brief"] = "ai_agent"
+    name: str
+    description: str | None = None
+    prompt: str
+    cron_expr: str
+    timezone: str
+    enabled: bool
+    allow_write_tools: bool = False
+    allowed_write_tools: list[str] = Field(default_factory=list)
+    channels: list[str] = Field(default_factory=list)
+    obsidian_subdir: str = "Routines"
+    provider_id: str | None = None
+    model: str | None = None
+    max_steps: int = 5
+    last_run_at: str | None = None
+    last_status: str | None = None
+    last_summary: str | None = None
+    next_run_at: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class RoutineRunRequest(BaseModel):
+    dry_run: bool = True
+
+
+class RoutineRunResponse(BaseModel):
+    id: str
+    routine_id: str
+    trigger_source: str
+    status: str
+    output_text: str = ""
+    tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+    delivery_results: dict[str, Any] = Field(default_factory=dict)
+    provider_name: str | None = None
+    model: str | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    duration_ms: int | None = None
+    error_message: str | None = None
+    created_at: str
+
+
+class RoutineParseRequest(BaseModel):
+    instruction: str = Field(min_length=2, max_length=1000)
+
+
+class RoutineParseResponse(BaseModel):
+    name: str
+    description: str
+    prompt: str
+    cron_expr: str
+    timezone: str
+    channels: list[str] = Field(default_factory=list)
+    obsidian_subdir: str = "Routines"
+    allow_write_tools: bool = False
+    allowed_write_tools: list[str] = Field(default_factory=list)
+    parsed_by_llm: bool = False
+
+
+class RoutineTemplateItem(BaseModel):
+    id: str
+    name: str
+    description: str
+    prompt: str
+    cron_expr: str
+    channels: list[str] = Field(default_factory=list)
+    obsidian_subdir: str = "Routines"
+    allow_write_tools: bool = False
+    allowed_write_tools: list[str] = Field(default_factory=list)
+
+
+# --- v0.3.0 P1-2: Personal Skills / Slash Commands ---
+
+
+class PersonalSkillCreate(BaseModel):
+    slug: str | None = Field(default=None, max_length=80)
+    name: str = Field(min_length=1, max_length=128)
+    description: str | None = None
+    category: str = Field(default="general", max_length=32)
+    prompt_template: str = Field(min_length=1)
+    recommended_tools: list[str] = Field(default_factory=list)
+    enabled: bool = True
+
+
+class PersonalSkillUpdate(BaseModel):
+    slug: str | None = Field(default=None, max_length=80)
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = None
+    category: str | None = Field(default=None, max_length=32)
+    prompt_template: str | None = Field(default=None, min_length=1)
+    recommended_tools: list[str] | None = None
+    enabled: bool | None = None
+
+
+class PersonalSkillResponse(BaseModel):
+    id: str
+    slug: str
+    name: str
+    description: str | None = None
+    category: str = "general"
+    prompt_template: str
+    recommended_tools: list[str] = Field(default_factory=list)
+    is_builtin: bool = False
+    enabled: bool = True
+    obsidian_note_id: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class ChatToSkillRequest(BaseModel):
+    save: bool = False
+
+
+class ChatToSkillDraft(BaseModel):
+    name: str
+    slug: str
+    description: str | None = None
+    category: str = "general"
+    prompt_template: str
+    recommended_tools: list[str] = Field(default_factory=list)
+
+
+class ChatToSkillResponse(BaseModel):
+    saved: bool = False
+    generated_by_llm: bool = False
+    draft: ChatToSkillDraft
+    skill: PersonalSkillResponse | None = None
+
+
+# --- v0.3.0 P1-4: Speech-to-Text (STT) ---
+
+
+class SpeechConfigResponse(BaseModel):
+    mode: Literal["auto", "openai_whisper", "local_whisper"] = "auto"
+    provider_id: str | None = None
+    api_base: str = ""
+    model: str = "whisper-1"
+    language: str = "zh"
+    has_api_key: bool = False
+    key_preview: str | None = None
+    whisper_api_ready: bool = False
+    local_whisper_available: bool = False
+    local_whisper_engine: str | None = None
+    ffmpeg_available: bool = False
+
+
+class SpeechConfigUpdate(BaseModel):
+    mode: Literal["auto", "openai_whisper", "local_whisper"] | None = None
+    provider_id: str | None = None
+    api_base: str | None = None
+    model: str | None = None
+    language: str | None = None
+    api_key: str | None = None
+
+
+class SpeechTranscribeResponse(BaseModel):
+    ok: bool
+    text: str = ""
+    engine: str = "none"
+    model: str | None = None
+    duration_ms: int = 0
+    error: str | None = None

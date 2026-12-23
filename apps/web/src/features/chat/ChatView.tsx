@@ -1,20 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   BookOpen,
   Bot,
   Brain,
+  Camera,
   Check,
   ChevronDown,
   ChevronRight,
   Copy,
   Eraser,
+  ExternalLink,
+  FileText,
+  Globe,
   GraduationCap,
   HeartHandshake,
   ImagePlus,
   Inbox,
+  ListOrdered,
   MessageSquare,
+  Mic,
+  MicOff,
   Minimize2,
   PanelLeft,
+  Paperclip,
   Pencil,
   Pin,
   Plug,
@@ -31,32 +41,56 @@ import {
   Trash2,
   TrendingUp,
   User,
+  Wand2,
   Wrench,
   X,
 } from "lucide-react";
 import { MarkdownContent } from "@/features/chat/MarkdownContent";
 import { MemoryDrawer } from "@/features/chat/MemoryDrawer";
+import { SkillsDrawer } from "@/features/chat/SkillsDrawer";
 import { ToolsMcpDrawer } from "@/features/chat/ToolsMcpDrawer";
-import { api, streamChatTurn } from "@/lib/api";
+import type { PluginTab } from "@/features/plugins/PluginsView";
+import { api, invokeTauriCommand, isTauriRuntime, streamChatTurn } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type {
   ChatBotPreset,
   ChatConversation,
+  ChatDocAttachment,
   ChatImageInput,
   ChatMessage,
+  ChatRagSource,
   ChatToolCallRecord,
+  ChatToSkillDraft,
   LlmProvider,
   ModuleId,
+  PersonalSkill,
+  QuickAskEventPayload,
 } from "@/lib/types";
+import { isVoiceSupported, startVoiceCapture, type VoiceRecorderSession } from "@/lib/voice";
 
 interface Props {
+  isVisible?: boolean;
+  onStreamingChange?: (active: boolean) => void;
   refreshSignal: number;
   initialConversationId?: string | null;
-  onNavigate: (m: ModuleId, extra?: { docId?: string; conversationId?: string }) => void;
+  pendingQuickAsk?: QuickAskEventPayload | null;
+  onConsumeQuickAsk?: () => void;
+  onNavigate: (
+    m: ModuleId,
+    extra?: { docId?: string; conversationId?: string; pluginTab?: PluginTab }
+  ) => void;
 }
 
-export function ChatView({ refreshSignal, initialConversationId, onNavigate }: Props) {
-  const { t, tx } = useI18n();
+export function ChatView({
+  isVisible = true,
+  onStreamingChange,
+  refreshSignal,
+  initialConversationId,
+  pendingQuickAsk,
+  onConsumeQuickAsk,
+  onNavigate,
+}: Props) {
+  const { locale, t, tx } = useI18n();
   const [providers, setProviders] = useState<LlmProvider[]>([]);
   const [bots, setBots] = useState<ChatBotPreset[]>([]);
   const [conversations, setConversations] = useState<ChatConversation[]>([]);
@@ -83,10 +117,23 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
   const [showParams, setShowParams] = useState(false);
   const [showMemoryDrawer, setShowMemoryDrawer] = useState(false);
   const [showToolsDrawer, setShowToolsDrawer] = useState(false);
+  const [showSkillsDrawer, setShowSkillsDrawer] = useState(false);
+  const [skills, setSkills] = useState<PersonalSkill[]>([]);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [ragEnabled, setRagEnabled] = useState(false);
+  const [lastRagSources, setLastRagSources] = useState<ChatRagSource[]>([]);
   const [pendingImages, setPendingImages] = useState<
     Array<ChatImageInput & { previewUrl: string }>
   >([]);
+  const [pendingDocs, setPendingDocs] = useState<ChatDocAttachment[]>([]);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [savingDocName, setSavingDocName] = useState<string | null>(null);
+  const [voiceRecording, setVoiceRecording] = useState(false);
+  const [quickSelectionText, setQuickSelectionText] = useState<string | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
+  const audioCaptureInputRef = useRef<HTMLInputElement | null>(null);
+  const voiceSessionRef = useRef<VoiceRecorderSession | null>(null);
   const [systemPrompt, setSystemPrompt] = useState("");
   const [temperature, setTemperature] = useState(0.7);
   const [agentEnabled, setAgentEnabled] = useState(true);
@@ -96,6 +143,7 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
   const [streamingContent, setStreamingContent] = useState("");
   const [streamingReasoning, setStreamingReasoning] = useState("");
   const [streamingTools, setStreamingTools] = useState<ChatToolCallRecord[]>([]);
+  const [streamElapsedSec, setStreamElapsedSec] = useState(0);
   const [pendingApproval, setPendingApproval] = useState<
     (ChatToolCallRecord & { approval_id: string }) | null
   >(null);
@@ -103,18 +151,134 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
   const [streamingModelLabel, setStreamingModelLabel] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingMsgText, setEditingMsgText] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState("");
   const [compacting, setCompacting] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
+  const [distillingSkill, setDistillingSkill] = useState(false);
+  const [skillDraftModal, setSkillDraftModal] = useState<
+    (ChatToSkillDraft & { generatedByLlm: boolean }) | null
+  >(null);
+  const [savingDistilledSkill, setSavingDistilledSkill] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const messageListRef = useRef<HTMLDivElement | null>(null);
+  const messageNodeMapRef = useRef<Record<string, HTMLDivElement | null>>({});
+  const autoFollowRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const lastUpwardGestureAtRef = useRef(0);
+  const programmaticScrollUntilRef = useRef(0);
+  const touchStartYRef = useRef<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  const [isScrolledUp, setIsScrolledUp] = useState(false);
+  const [showAnchorMenu, setShowAnchorMenu] = useState(false);
+  const [activeUserMsgId, setActiveUserMsgId] = useState<string | null>(null);
+  const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
 
   const enabledProviders = useMemo(
     () => providers.filter((p) => p.is_enabled),
     [providers]
   );
+
+  // Load Personal Skills for `/` slash autocomplete
+  useEffect(() => {
+    let active = true;
+    void api
+      .listSkills(true)
+      .then((list) => {
+        if (active) setSkills(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [refreshSignal, showSkillsDrawer]);
+
+  // Consume desktop global Selection / Screenshot / Mobile Hold-to-Talk Quick Ask events
+  useEffect(() => {
+    if (!pendingQuickAsk) return;
+    if (pendingQuickAsk.mode === "screenshot" && pendingQuickAsk.image_base64) {
+      const mime = pendingQuickAsk.mime_type || "image/png";
+      const previewUrl = `data:${mime};base64,${pendingQuickAsk.image_base64}`;
+      setPendingImages((prev) => [
+        ...prev.slice(0, 3),
+        {
+          data_base64: pendingQuickAsk.image_base64!,
+          mime_type: mime,
+          name: "screenshot.png",
+          previewUrl,
+        },
+      ]);
+      setNotice(
+        tx(
+          "📸 已捕获屏幕截图并附到对话框，直接提问或点选下方快捷指令即可分析。",
+          "📸 Screenshot attached! Type a question or click a quick action below."
+        )
+      );
+    } else if (pendingQuickAsk.mode === "selection") {
+      const txt = (pendingQuickAsk.text || "").trim();
+      if (txt) {
+        setQuickSelectionText(txt);
+        setNotice(
+          tx(
+            "✨ 已读取划词内容，可点选下方快捷动作（解释/翻译/总结）或直接输入问题。",
+            "✨ Captured selected text. Pick a quick action or type your question."
+          )
+        );
+      } else {
+        setNotice(
+          pendingQuickAsk.hint ||
+            tx(
+              "未检测到选中文本（如首次使用请在系统设置→隐私→辅助功能中勾选 Hyperman，或先复制文本再按 ⌥⇧A）。",
+              "No selected text detected. Copy text first or grant macOS Accessibility permission."
+            )
+        );
+      }
+    } else if (pendingQuickAsk.mode === "voice" && pendingQuickAsk.text?.trim()) {
+      setInput(pendingQuickAsk.text.trim());
+      setNotice(
+        tx(
+          "🎙️ 语音已转写，核对后点击发送即可指挥个人助理。",
+          "🎙️ Voice transcribed! Tap Send to run your request."
+        )
+      );
+    }
+    onConsumeQuickAsk?.();
+  }, [pendingQuickAsk, onConsumeQuickAsk, tx]);
+
+  // Stop active voice session on unmount
+  useEffect(() => {
+    return () => {
+      voiceSessionRef.current?.cancel();
+    };
+  }, []);
+
+  const slashQuery = useMemo(() => {
+    if (!input.startsWith("/") || input.includes("\n") || input.includes(" ")) return null;
+    return input.slice(1).toLowerCase();
+  }, [input]);
+
+  const matchedSlashSkills = useMemo(() => {
+    if (slashQuery === null) return [];
+    return skills
+      .filter(
+        (s) =>
+          s.slug.toLowerCase().includes(slashQuery) ||
+          s.name.toLowerCase().includes(slashQuery) ||
+          (s.description || "").toLowerCase().includes(slashQuery)
+      )
+      .slice(0, 7);
+  }, [skills, slashQuery]);
+
+  const applySkill = useCallback((sk: PersonalSkill) => {
+    const cleanTemplate = sk.prompt_template.replace("{{input}}", "").trim();
+    setInput(cleanTemplate ? `${cleanTemplate}\n` : `/${sk.slug} `);
+    setSlashIndex(0);
+  }, []);
 
   const activeConv = useMemo(
     () => conversations.find((c) => c.id === activeConvId) ?? null,
@@ -131,9 +295,183 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
     );
   }, [conversations, searchConv]);
 
-  const scrollToBottom = useCallback(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  const userMessages = useMemo(
+    () => messages.filter((m) => m.role === "user"),
+    [messages]
+  );
+
+  const scrollToBottom = useCallback((behavior: "auto" | "smooth" = "auto") => {
+    const el = messageListRef.current;
+    if (!el) {
+      scrollEndRef.current?.scrollIntoView({ behavior });
+      return;
+    }
+    if (behavior === "smooth") {
+      autoFollowRef.current = true;
+      setIsScrolledUp(false);
+      programmaticScrollUntilRef.current = Date.now() + 650;
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    } else {
+      programmaticScrollUntilRef.current = Date.now() + 80;
+      el.scrollTop = el.scrollHeight;
+      lastScrollTopRef.current = el.scrollTop;
+    }
   }, []);
+
+  const syncActiveUserAnchor = useCallback(() => {
+    const container = messageListRef.current;
+    if (!container || userMessages.length === 0) {
+      setActiveUserMsgId(null);
+      return;
+    }
+    const containerTop = container.getBoundingClientRect().top + 48;
+    let currentId: string | null = userMessages[0]?.id ?? null;
+    for (const um of userMessages) {
+      const node = messageNodeMapRef.current[um.id];
+      if (!node) continue;
+      if (node.getBoundingClientRect().top <= containerTop) {
+        currentId = um.id;
+      } else {
+        break;
+      }
+    }
+    setActiveUserMsgId(currentId);
+  }, [userMessages]);
+
+  const handleMessageWheel = useCallback((e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.deltaY < -2) {
+      autoFollowRef.current = false;
+      lastUpwardGestureAtRef.current = Date.now();
+      const el = messageListRef.current;
+      if (el && el.scrollHeight > el.clientHeight + 24) {
+        setIsScrolledUp(true);
+      }
+    }
+  }, []);
+
+  const handleMessageTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    touchStartYRef.current = e.touches[0]?.clientY ?? null;
+  }, []);
+
+  const handleMessageTouchMove = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
+    const startY = touchStartYRef.current;
+    const curY = e.touches[0]?.clientY;
+    if (startY !== null && curY !== undefined && curY - startY > 6) {
+      // Finger dragging downward scrolls content upward toward older messages
+      autoFollowRef.current = false;
+      lastUpwardGestureAtRef.current = Date.now();
+      const el = messageListRef.current;
+      if (el && el.scrollHeight > el.clientHeight + 24) {
+        setIsScrolledUp(true);
+      }
+    }
+  }, []);
+
+  const handleMessageScroll = useCallback(() => {
+    const el = messageListRef.current;
+    if (!el || el.clientHeight === 0) return;
+    const now = Date.now();
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const scrolledUpDelta = el.scrollTop < lastScrollTopRef.current - 2;
+    const scrollingDownOrStill = el.scrollTop >= lastScrollTopRef.current;
+
+    if (
+      distanceFromBottom <= 24 &&
+      scrollingDownOrStill &&
+      now - lastUpwardGestureAtRef.current > 250
+    ) {
+      autoFollowRef.current = true;
+      setIsScrolledUp(false);
+    } else if (
+      distanceFromBottom > 64 ||
+      (scrolledUpDelta && now > programmaticScrollUntilRef.current && distanceFromBottom > 24)
+    ) {
+      if (now > programmaticScrollUntilRef.current || scrolledUpDelta) {
+        autoFollowRef.current = false;
+      }
+      setIsScrolledUp(true);
+    }
+    lastScrollTopRef.current = el.scrollTop;
+  }, []);
+
+  const jumpToMessage = useCallback(
+    (msgId: string, closeOnMobile = true) => {
+      const container = messageListRef.current;
+      const node = messageNodeMapRef.current[msgId];
+      if (!container || !node) return;
+      autoFollowRef.current = false;
+      lastUpwardGestureAtRef.current = Date.now();
+      programmaticScrollUntilRef.current = Date.now() + 650;
+      const containerRect = container.getBoundingClientRect();
+      const nodeRect = node.getBoundingClientRect();
+      const targetTop = Math.max(0, container.scrollTop + (nodeRect.top - containerRect.top) - 16);
+      container.scrollTo({ top: targetTop, behavior: "smooth" });
+      setActiveUserMsgId(msgId);
+      setHighlightedMsgId(msgId);
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = window.setTimeout(() => {
+        setHighlightedMsgId((cur) => (cur === msgId ? null : cur));
+      }, 1800);
+      const remainingBelow = container.scrollHeight - targetTop - container.clientHeight;
+      setIsScrolledUp(remainingBelow > 40);
+      if (closeOnMobile && typeof window !== "undefined" && window.innerWidth < 768) {
+        setShowAnchorMenu(false);
+      }
+    },
+    []
+  );
+
+  const stepUserAnchor = useCallback(
+    (direction: -1 | 1) => {
+      if (userMessages.length === 0) return;
+      const curIdx = userMessages.findIndex((m) => m.id === activeUserMsgId);
+      let nextIdx: number;
+      if (curIdx < 0) {
+        nextIdx = direction < 0 ? userMessages.length - 1 : 0;
+      } else {
+        nextIdx = Math.max(0, Math.min(userMessages.length - 1, curIdx + direction));
+      }
+      const target = userMessages[nextIdx];
+      if (target) jumpToMessage(target.id, false);
+    },
+    [userMessages, activeUserMsgId, jumpToMessage]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    onStreamingChange?.(streaming);
+  }, [streaming, onStreamingChange]);
+
+  useEffect(() => {
+    return () => {
+      onStreamingChange?.(false);
+    };
+  }, [onStreamingChange]);
+
+  useEffect(() => {
+    if (!isVisible) {
+      setShowAnchorMenu(false);
+      return;
+    }
+    if (autoFollowRef.current) {
+      window.requestAnimationFrame(() => scrollToBottom("auto"));
+    }
+  }, [isVisible, scrollToBottom]);
+
+  useEffect(() => {
+    if (!showAnchorMenu || !isVisible) return;
+    syncActiveUserAnchor();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowAnchorMenu(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showAnchorMenu, isVisible, syncActiveUserAnchor]);
 
   const loadBase = useCallback(async () => {
     try {
@@ -180,14 +518,21 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
   useEffect(() => {
     if (!activeConvId) {
       setMessages([]);
+      setShowAnchorMenu(false);
+      setIsScrolledUp(false);
+      autoFollowRef.current = true;
       return;
     }
+    setShowAnchorMenu(false);
+    setIsScrolledUp(false);
+    autoFollowRef.current = true;
     let alive = true;
     void (async () => {
       try {
         const msgs = await api.listChatMessages(activeConvId);
         if (!alive) return;
         setMessages(msgs);
+        window.requestAnimationFrame(() => scrollToBottom("auto"));
         const conv = conversations.find((c) => c.id === activeConvId);
         if (conv) {
           setSystemPrompt(conv.system_prompt || "");
@@ -210,7 +555,9 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
   }, [activeConvId]);
 
   useEffect(() => {
-    scrollToBottom();
+    if (autoFollowRef.current) {
+      scrollToBottom("auto");
+    }
   }, [
     messages.length,
     streamingContent,
@@ -366,10 +713,24 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
   };
 
   const handleSend = async (overrideContent?: string, regenerate = false) => {
-    const prompt = (overrideContent ?? input).trim();
+    const rawPrompt = (overrideContent ?? input).trim();
+    const prompt =
+      !overrideContent && quickSelectionText && rawPrompt
+        ? `${rawPrompt}\n\n> ${quickSelectionText}`
+        : rawPrompt;
     const attachedImages = regenerate ? [] : pendingImages;
-    if ((!prompt && attachedImages.length === 0 && !regenerate) || streaming) return;
-    const effectivePrompt = prompt || tx("请分析这张图片。", "Please analyze this image.");
+    const attachedDocs = regenerate ? [] : pendingDocs;
+    if (
+      (!prompt && attachedImages.length === 0 && attachedDocs.length === 0 && !regenerate) ||
+      streaming
+    ) {
+      return;
+    }
+    const effectivePrompt =
+      prompt ||
+      (attachedDocs.length > 0
+        ? tx("请阅读并总结这份文档的核心要点。", "Please read and summarize the attached document(s).")
+        : tx("请分析这张图片。", "Please analyze this image."));
 
     if (enabledProviders.length === 0) {
       setNotice(t("chat.unconfiguredDesc"));
@@ -396,13 +757,22 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
     if (!regenerate) {
       setInput("");
       setPendingImages([]);
+      setPendingDocs([]);
+      setQuickSelectionText(null);
+      setLastRagSources([]);
+      const optSuffixParts: string[] = [];
+      if (attachedImages.length > 0) optSuffixParts.push(`[附带 ${attachedImages.length} 张图片]`);
+      if (attachedDocs.length > 0) {
+        optSuffixParts.push(
+          `[附件文档: ${attachedDocs.map((d) => d.filename).join("、")}]`
+        );
+      }
       const optimisticUser: ChatMessage = {
         id: `temp_user_${Date.now()}`,
         conversation_id: targetConvId,
         role: "user",
         content:
-          effectivePrompt +
-          (attachedImages.length > 0 ? `\n[附带 ${attachedImages.length} 张图片]` : ""),
+          effectivePrompt + (optSuffixParts.length > 0 ? `\n${optSuffixParts.join(" ")}` : ""),
         reasoning_content: null,
         provider_id: null,
         provider_name: null,
@@ -419,6 +789,9 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
       );
     }
 
+    autoFollowRef.current = true;
+    setIsScrolledUp(false);
+    setShowAnchorMenu(false);
     setNotice(null);
     setStreaming(true);
     setStreamingContent("");
@@ -430,6 +803,8 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
     const controller = new AbortController();
     abortRef.current = controller;
 
+    let receivedDone = false;
+    setStreamElapsedSec(0);
     try {
       await streamChatTurn(
         targetConvId,
@@ -442,15 +817,24 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
           regenerate,
           agent_enabled: agentEnabled,
           auto_approve_writes: autoApproveWrites,
+          rag_enabled: ragEnabled,
           images: attachedImages.map((img) => ({
             data_base64: img.data_base64,
             mime_type: img.mime_type,
             name: img.name,
           })),
+          attachments: attachedDocs.map((d) => ({
+            filename: d.filename,
+            content: d.content,
+            char_count: d.char_count,
+          })),
         },
         {
           onMeta: (meta) => {
             setStreamingModelLabel(`${meta.provider_name} · ${meta.model}`);
+            if (Array.isArray(meta.rag_sources) && meta.rag_sources.length > 0) {
+              setLastRagSources(meta.rag_sources);
+            }
             if (typeof meta.agent_enabled === "boolean") setAgentEnabled(meta.agent_enabled);
             if (typeof meta.auto_approve_writes === "boolean") {
               setAutoApproveWrites(meta.auto_approve_writes);
@@ -548,8 +932,15 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
               return [...prev, tc];
             });
           },
+          onHeartbeat: (elapsedSec) => {
+            setStreamElapsedSec(elapsedSec);
+          },
           onDone: (savedMsg) => {
-            setMessages((prev) => [...prev, savedMsg]);
+            receivedDone = true;
+            setMessages((prev) => {
+              if (prev.some((x) => x.id === savedMsg.id)) return prev;
+              return [...prev, savedMsg];
+            });
             setStreamingContent("");
             setStreamingReasoning("");
             setStreamingTools([]);
@@ -562,13 +953,20 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
         },
         controller.signal
       );
+      if (!receivedDone && targetConvId) {
+        try {
+          setMessages(await api.listChatMessages(targetConvId));
+        } catch {
+          // ignore
+        }
+      }
       const latestConvs = await api.listChatConversations();
       setConversations(latestConvs);
     } catch (err) {
       if ((err as Error)?.name !== "AbortError") {
         setNotice(err instanceof Error ? err.message : String(err));
       }
-      // Reload messages to ensure DB state stays consistent after abort
+      // Reload messages to ensure DB state stays consistent after abort or mobile drop
       if (targetConvId) {
         try {
           setMessages(await api.listChatMessages(targetConvId));
@@ -582,6 +980,7 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
       setStreamingContent("");
       setStreamingReasoning("");
       setStreamingTools([]);
+      setStreamElapsedSec(0);
       setPendingApproval(null);
     }
   };
@@ -674,6 +1073,161 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
     },
     [tx]
   );
+
+  const handleAttachDocFiles = useCallback(
+    async (files: FileList | File[]) => {
+      const list = Array.from(files);
+      if (list.length === 0) return;
+      setUploadingDoc(true);
+      try {
+        for (const file of list) {
+          if (pendingDocs.length >= 4) break;
+          const res = await api.extractChatDocument(file);
+          setPendingDocs((prev) =>
+            prev.length >= 4
+              ? prev
+              : [
+                  ...prev,
+                  {
+                    filename: res.filename,
+                    content: res.extracted_text,
+                    char_count: res.char_count,
+                    truncated: res.truncated,
+                    parser_engine: res.parser_engine,
+                  },
+                ]
+          );
+        }
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : String(err));
+      } finally {
+        setUploadingDoc(false);
+      }
+    },
+    [pendingDocs.length]
+  );
+
+  const handleSaveDocToNotes = async (doc: ChatDocAttachment) => {
+    setSavingDocName(doc.filename);
+    try {
+      const created = await api.createObsidianDoc({
+        title: doc.filename.replace(/\.[^.]+$/, ""),
+        subdir: "InboxDocs",
+        body: doc.content,
+        tags: ["chat-attachment"],
+      });
+      setNotice(
+        tx(
+          `已将「${doc.filename}」存为知识笔记：${created.rel_path}`,
+          `Saved "${doc.filename}" to Knowledge Notes: ${created.rel_path}`
+        )
+      );
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingDocName(null);
+    }
+  };
+
+  const copyTextSafe = async (msgId: string, text: string) => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopiedId(msgId);
+      window.setTimeout(() => setCopiedId((cur) => (cur === msgId ? null : cur)), 1500);
+    } catch {
+      setNotice(tx("复制失败，请长按文本手动复制。", "Copy failed; please copy manually."));
+    }
+  };
+
+  const handleCommitEditMessage = async (msg: ChatMessage) => {
+    const trimmed = editingMsgText.trim();
+    if (!trimmed || streaming) return;
+    setEditingMsgId(null);
+    setEditingMsgText("");
+    if (activeConvId && !msg.id.startsWith("temp_")) {
+      try {
+        await api.truncateChatMessagesFrom(activeConvId, msg.id);
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
+    setMessages((prev) => {
+      const idx = prev.findIndex((m) => m.id === msg.id);
+      return idx >= 0 ? prev.slice(0, idx) : prev;
+    });
+    await handleSend(trimmed);
+  };
+
+  const handleFallbackAudioUpload = async (file: File) => {
+    setNotice(tx("🎙️ 正在转写语音...", "🎙️ Transcribing voice..."));
+    try {
+      const res = await api.transcribeSpeech(file, file.name || "voice.m4a", locale.slice(0, 2));
+      if (res.ok && res.text.trim()) {
+        setInput((prev) => (prev.trim() ? `${prev.trim()} ${res.text.trim()}` : res.text.trim()));
+        setNotice(null);
+      } else {
+        setNotice(
+          res.error ||
+            tx(
+              "未识别到语音内容，请检查「工具/MCP → 语音转写」配置。",
+              "Could not transcribe audio. Check Tools/MCP → Speech STT settings."
+            )
+        );
+      }
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const toggleVoiceDictation = async () => {
+    if (voiceRecording && voiceSessionRef.current) {
+      const session = voiceSessionRef.current;
+      voiceSessionRef.current = null;
+      setVoiceRecording(false);
+      setNotice(tx("正在完成语音识别...", "Finishing voice transcription..."));
+      const res = await session.stop();
+      if (res.text.trim()) {
+        setInput((prev) => (prev.trim() ? `${prev.trim()} ${res.text.trim()}` : res.text.trim()));
+        setNotice(null);
+      } else {
+        setNotice(res.error || tx("未识别到语音内容", "No speech detected"));
+      }
+      return;
+    }
+
+    // On mobile HTTP LAN where iOS Safari blocks getUserMedia, fall back to native audio capture input
+    if (!isVoiceSupported()) {
+      audioCaptureInputRef.current?.click();
+      return;
+    }
+
+    try {
+      setNotice(tx("🎙️ 正在聆听，再次点击麦克风结束...", "🎙️ Listening... click mic again to finish"));
+      const session = await startVoiceCapture({
+        lang: locale,
+        onInterim: (interim) => {
+          if (interim) setInput(interim);
+        },
+      });
+      voiceSessionRef.current = session;
+      setVoiceRecording(true);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const handleStop = () => {
     abortRef.current?.abort();
@@ -784,6 +1338,55 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
     }
   };
 
+  const handleDistillChatToSkill = async () => {
+    if (!activeConvId || distillingSkill || streaming || messages.length === 0) return;
+    setDistillingSkill(true);
+    setNotice(tx("正在总结当前对话并提炼为本地技能模板...", "Distilling conversation into a reusable skill..."));
+    try {
+      const res = await api.convertChatToSkill(activeConvId, false);
+      setSkillDraftModal({
+        ...res.draft,
+        generatedByLlm: res.generated_by_llm,
+      });
+      setNotice(null);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDistillingSkill(false);
+    }
+  };
+
+  const handleSaveDistilledSkill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!skillDraftModal || !skillDraftModal.name.trim() || !skillDraftModal.prompt_template.trim() || savingDistilledSkill) {
+      return;
+    }
+    setSavingDistilledSkill(true);
+    try {
+      const saved = await api.createSkill({
+        name: skillDraftModal.name.trim(),
+        slug: skillDraftModal.slug.trim() || undefined,
+        description: (skillDraftModal.description || "").trim() || null,
+        category: skillDraftModal.category || "general",
+        prompt_template: skillDraftModal.prompt_template.trim(),
+        recommended_tools: skillDraftModal.recommended_tools || [],
+        enabled: true,
+      });
+      setSkillDraftModal(null);
+      setSkills(await api.listSkills(true));
+      setNotice(
+        tx(
+          `已保存本地技能「${saved.name}」（/${saved.slug}），随时可在对话框输入 / 调用或在插件中心管理。`,
+          `Saved local skill "${saved.name}" (/${saved.slug}). Type / in Chat to invoke anytime.`
+        )
+      );
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSavingDistilledSkill(false);
+    }
+  };
+
   const handleSaveToInbox = async (msg: ChatMessage) => {
     try {
       await api.createInbox({
@@ -810,7 +1413,7 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
     selectedProviderId && selectedModel ? `${selectedProviderId}::${selectedModel}` : "";
 
   return (
-    <div className="flex h-[calc(100dvh-10.75rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-h-[360px] gap-4 md:h-[calc(100vh-5.5rem)]">
+    <div className="flex h-[calc(100dvh-7.75rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))] min-h-[360px] gap-4 md:h-[calc(100vh-5.5rem)]">
       {/* Mobile Sidebar Tap-to-Dismiss Backdrop */}
       {showSidebar && (
         <div
@@ -1059,40 +1662,31 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
                 {agentEnabled ? tx("智能体", "Agent") : tx("纯对话", "Chat")}
               </span>
             </button>
-            {agentEnabled && (
-              <button
-                type="button"
-                disabled={streaming}
-                onClick={() => void handleToggleAutoApproveWrites()}
-                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition disabled:opacity-50 ${
-                  autoApproveWrites
-                    ? "border-amber-500/45 bg-amber-500/15 text-amber-300"
-                    : "border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
-                }`}
-                title={
-                  autoApproveWrites
-                    ? tx(
-                        "当前对话已开启「自动确认写入」：AI 写入待办/提醒/笔记时直接执行",
-                        "Auto-approve writes ON for this conversation"
-                      )
-                    : tx(
-                        "当前对话为「写入需二次确认」：AI 执行写入工具前会弹出确认按钮",
-                        "Write confirmation required (click to toggle auto-approve for this conversation)"
-                      )
-                }
-              >
-                {autoApproveWrites ? (
-                  <ShieldAlert className="h-3.5 w-3.5" />
-                ) : (
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                )}
-                <span className="hidden lg:inline">
-                  {autoApproveWrites
-                    ? tx("自动确认写入", "Auto-Approve")
-                    : tx("写入二次确认", "Confirm Writes")}
-                </span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setRagEnabled((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition ${
+                ragEnabled
+                  ? "border-violet-500/55 bg-violet-500/15 text-violet-200"
+                  : "border-slate-800 bg-slate-900 text-slate-300 hover:border-violet-500/40 hover:text-violet-300"
+              }`}
+              title={tx(
+                "开启后每轮自动用混合语义检索关联你的「知识笔记」并注入参考上下文",
+                "Auto-retrieve relevant Knowledge Notes (FTS5 + Semantic RAG) for every turn"
+              )}
+            >
+              <BookOpen className="h-3.5 w-3.5 text-violet-400" />
+              <span className="hidden lg:inline">{tx("知识库", "Notes RAG")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowSkillsDrawer(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:border-amber-500/40 hover:text-amber-300"
+              title={tx("管理个人技能库（输入框键入 / 快捷呼出）", "Manage Personal Skills (type / in Chat)")}
+            >
+              <Wand2 className="h-3.5 w-3.5 text-amber-400" />
+              <span className="hidden lg:inline">{tx("技能", "Skills")}</span>
+            </button>
             <button
               type="button"
               onClick={() => setShowToolsDrawer(true)}
@@ -1161,6 +1755,21 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
                   <Minimize2 className="h-3.5 w-3.5" />
                   <span className="hidden lg:inline">
                     {compacting ? tx("压缩中...", "Compacting...") : tx("压缩上下文", "Compact")}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={distillingSkill || streaming}
+                  onClick={() => void handleDistillChatToSkill()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:border-amber-500/40 hover:text-amber-300 disabled:opacity-40"
+                  title={tx(
+                    "总结当前对话方法论与提示词，一键转化为可复用的本地个人技能",
+                    "Summarize this conversation into a reusable local Personal Skill"
+                  )}
+                >
+                  <Wand2 className={`h-3.5 w-3.5 text-amber-400 ${distillingSkill ? "animate-pulse" : ""}`} />
+                  <span className="hidden xl:inline">
+                    {distillingSkill ? tx("提炼中...", "Distilling...") : tx("转为技能", "To Skill")}
                   </span>
                 </button>
                 <button
@@ -1291,8 +1900,16 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
           </div>
         )}
 
-        {/* Message List */}
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+        {/* Message List + Floating Scroll & Prompt Anchor Controls */}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            ref={messageListRef}
+            onScroll={handleMessageScroll}
+            onWheel={handleMessageWheel}
+            onTouchStart={handleMessageTouchStart}
+            onTouchMove={handleMessageTouchMove}
+            className="flex-1 space-y-4 overflow-y-auto px-4 py-4 pb-14"
+          >
           {enabledProviders.length === 0 && messages.length === 0 ? (
             <div className="mx-auto my-10 max-w-lg space-y-4 rounded-2xl border border-slate-800 bg-slate-950/60 p-6 text-center">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-600/20 text-indigo-400">
@@ -1435,9 +2052,13 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
               {messages.map((m, idx) => {
                 const isUser = m.role === "user";
                 const isLastAssistant = !isUser && idx === messages.length - 1;
+                const isHighlighted = highlightedMsgId === m.id;
                 return (
                   <div
                     key={m.id}
+                    ref={(el) => {
+                      messageNodeMapRef.current[m.id] = el;
+                    }}
                     className={`flex gap-3 ${isUser ? "justify-end" : "justify-start"}`}
                   >
                     {!isUser && (
@@ -1446,10 +2067,14 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
                       </div>
                     )}
                     <div
-                      className={`max-w-[85%] space-y-1.5 rounded-2xl px-3.5 py-2.5 ${
+                      className={`max-w-[85%] space-y-1.5 rounded-2xl px-3.5 py-2.5 transition-shadow duration-300 ${
                         isUser
                           ? "bg-indigo-600 text-white"
                           : "border border-slate-800 bg-slate-950/75 text-slate-200"
+                      } ${
+                        isHighlighted
+                          ? "ring-2 ring-amber-400/90 ring-offset-2 ring-offset-slate-950"
+                          : ""
                       }`}
                     >
                       {!isUser && m.reasoning_content && (
@@ -1459,9 +2084,71 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
                         <ToolCallsBlock calls={m.tool_calls} tx={tx} />
                       )}
                       {isUser ? (
-                        <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed">
-                          {m.content}
-                        </div>
+                        editingMsgId === m.id ? (
+                          <div className="w-full min-w-[220px] space-y-2 sm:min-w-[340px]">
+                            <textarea
+                              rows={3}
+                              value={editingMsgText}
+                              onChange={(e) => setEditingMsgText(e.target.value)}
+                              className="w-full resize-y rounded-xl border border-slate-700 bg-slate-950 p-2.5 text-xs leading-relaxed text-slate-100 placeholder:text-slate-400 outline-none focus:border-indigo-400"
+                              autoFocus
+                            />
+                            <div className="flex items-center justify-end gap-1.5 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingMsgId(null);
+                                  setEditingMsgText("");
+                                }}
+                                className="rounded-lg bg-white/15 px-2.5 py-1 text-white/90 hover:bg-white/25 hover:text-white"
+                              >
+                                {tx("取消", "Cancel")}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!editingMsgText.trim() || streaming}
+                                onClick={() => void handleCommitEditMessage(m)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                              >
+                                <Send className="h-3 w-3" />
+                                {tx("保存并重发", "Save & Resend")}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed">
+                              {m.content}
+                            </div>
+                            <div className="flex items-center justify-end gap-1.5 border-t border-white/20 pt-1 text-[10px] text-white/85">
+                              <button
+                                type="button"
+                                onClick={() => void copyTextSafe(m.id, m.content)}
+                                className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-white/15 hover:text-white"
+                              >
+                                {copiedId === m.id ? (
+                                  <Check className="h-3 w-3 text-emerald-300" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                {copiedId === m.id ? t("chat.copied") : t("chat.copy")}
+                              </button>
+                              {!streaming && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingMsgId(m.id);
+                                    setEditingMsgText(m.content);
+                                  }}
+                                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 hover:bg-white/15 hover:text-white"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  {tx("重新编辑", "Edit")}
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )
                       ) : (
                         <MarkdownContent content={m.content} />
                       )}
@@ -1484,11 +2171,7 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
                           <div className="ml-auto flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => {
-                                void navigator.clipboard.writeText(m.content);
-                                setCopiedId(m.id);
-                                window.setTimeout(() => setCopiedId(null), 1500);
-                              }}
+                              onClick={() => void copyTextSafe(m.id, m.content)}
                               className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
                             >
                               {copiedId === m.id ? (
@@ -1497,6 +2180,15 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
                                 <Copy className="h-3 w-3" />
                               )}
                               {copiedId === m.id ? t("chat.copied") : t("chat.copy")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInput(m.content)}
+                              className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                              title={tx("载入输入框重新编辑", "Load into composer to edit")}
+                            >
+                              <Pencil className="h-3 w-3" />
+                              {tx("重新编辑", "Edit")}
                             </button>
                             <button
                               type="button"
@@ -1539,7 +2231,10 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
                     <div className="flex items-center gap-2 text-[10px] text-indigo-300">
                       <span className="h-1.5 w-1.5 animate-ping rounded-full bg-indigo-400" />
                       <span className="font-mono">{streamingModelLabel}</span>
-                      <span className="text-slate-400">{t("chat.streaming")}</span>
+                      <span className="text-slate-400">
+                        {t("chat.streaming")}
+                        {streamElapsedSec > 0 ? ` (${streamElapsedSec}s)` : ""}
+                      </span>
                     </div>
                     {streamingReasoning && (
                       <ReasoningBlock
@@ -1603,28 +2298,277 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
               <div ref={scrollEndRef} />
             </>
           )}
+          </div>
+
+          {/* Floating Prompt Anchor Outline & Jump-to-Latest Controls */}
+          {(userMessages.length > 0 || isScrolledUp) && (
+            <div className="pointer-events-none absolute bottom-3 right-3 z-20 flex flex-col items-end gap-2">
+              {showAnchorMenu && userMessages.length > 0 && (
+                <div className="pointer-events-auto flex w-72 max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-2xl border border-slate-700/90 bg-slate-900/95 shadow-2xl backdrop-blur-md sm:w-80">
+                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-100">
+                      <ListOrdered className="h-3.5 w-3.5 text-indigo-400" />
+                      <span>
+                        {tx(
+                          `历史提问锚点 (${userMessages.length})`,
+                          `Prompt Anchors (${userMessages.length})`
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => stepUserAnchor(-1)}
+                        className="rounded-md border border-slate-700/80 bg-slate-950/80 p-1 text-slate-300 transition hover:border-indigo-500/50 hover:text-indigo-200"
+                        title={tx("上一条提问", "Previous prompt")}
+                        aria-label={tx("上一条提问", "Previous prompt")}
+                      >
+                        <ArrowUp className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepUserAnchor(1)}
+                        className="rounded-md border border-slate-700/80 bg-slate-950/80 p-1 text-slate-300 transition hover:border-indigo-500/50 hover:text-indigo-200"
+                        title={tx("下一条提问", "Next prompt")}
+                        aria-label={tx("下一条提问", "Next prompt")}
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAnchorMenu(false)}
+                        className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+                        aria-label={tx("关闭", "Close")}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="max-h-64 divide-y divide-slate-800/70 overflow-y-auto">
+                    {userMessages.map((um, uIdx) => {
+                      const isActive = activeUserMsgId === um.id;
+                      const preview = um.content.replace(/\s+/g, " ").trim() || tx("(空消息)", "(Empty)");
+                      const timeLabel = (() => {
+                        if (!um.created_at) return "";
+                        const d = new Date(um.created_at);
+                        if (Number.isNaN(d.getTime())) return "";
+                        return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                      })();
+                      return (
+                        <button
+                          key={um.id}
+                          type="button"
+                          onClick={() => jumpToMessage(um.id)}
+                          className={`flex w-full items-start gap-2 px-3 py-2 text-left transition ${
+                            isActive
+                              ? "bg-indigo-600/20 text-indigo-100"
+                              : "text-slate-300 hover:bg-slate-800/70 hover:text-slate-100"
+                          }`}
+                        >
+                          <span
+                            className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                              isActive
+                                ? "bg-indigo-500 text-white"
+                                : "bg-slate-800 text-slate-400"
+                            }`}
+                          >
+                            #{uIdx + 1}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="line-clamp-2 text-[11px] leading-snug">{preview}</div>
+                            {timeLabel && (
+                              <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                                {timeLabel}
+                              </div>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="pointer-events-auto flex items-center gap-1.5">
+                {userMessages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAnchorMenu((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-medium shadow-lg backdrop-blur-md transition active:scale-95 ${
+                      showAnchorMenu
+                        ? "border-indigo-500/70 bg-indigo-600 text-white"
+                        : "border-slate-700/90 bg-slate-900/90 text-slate-200 hover:border-indigo-500/50 hover:text-indigo-200"
+                    }`}
+                    title={tx("一键定位到本对话中所有历史提问", "Jump to any user prompt in this thread")}
+                  >
+                    <ListOrdered className="h-3.5 w-3.5" />
+                    <span>{tx("提问锚点", "Prompts")}</span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] leading-none ${
+                        showAnchorMenu
+                          ? "bg-white/20 text-white"
+                          : "bg-slate-800 text-indigo-300"
+                      }`}
+                    >
+                      {userMessages.length}
+                    </span>
+                  </button>
+                )}
+
+                {isScrolledUp && (
+                  <button
+                    type="button"
+                    onClick={() => scrollToBottom("smooth")}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/50 bg-indigo-600/95 px-3 py-1.5 text-[11px] font-medium text-white shadow-lg backdrop-blur-md transition hover:bg-indigo-500 active:scale-95"
+                    title={tx("一键回到最新输出位置", "Jump back to latest output")}
+                  >
+                    {streaming && (
+                      <span className="h-1.5 w-1.5 animate-ping rounded-full bg-emerald-300" />
+                    )}
+                    <ArrowDown className="h-3.5 w-3.5" />
+                    <span>{streaming ? tx("回到最新输出", "Live Bottom") : tx("回到最新", "Latest")}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Bottom Input Bar */}
-        <div className="border-t border-slate-800/80 bg-slate-950/55 p-3">
-          {pendingImages.length > 0 && (
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              {pendingImages.map((img, i) => (
-                <div
-                  key={`${img.name || "img"}-${i}`}
-                  className="relative h-14 w-14 overflow-hidden rounded-lg border border-slate-700 bg-slate-900"
+        <div
+          className="relative border-t border-slate-800/80 bg-slate-950/55 p-3"
+          onDragOver={(e) => {
+            e.preventDefault();
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            const dropped = Array.from(e.dataTransfer?.files || []);
+            if (dropped.length === 0) return;
+            const imgs = dropped.filter((f) => f.type.startsWith("image/"));
+            const docs = dropped.filter((f) => !f.type.startsWith("image/"));
+            if (imgs.length > 0) void handleAttachImageFiles(imgs);
+            if (docs.length > 0) void handleAttachDocFiles(docs);
+          }}
+        >
+          {/* Slash Command Skill Picker */}
+          {matchedSlashSkills.length > 0 && (
+            <div className="absolute bottom-full left-3 right-3 z-30 mb-1.5 max-h-60 overflow-y-auto rounded-xl border border-indigo-500/40 bg-slate-900/95 p-1.5 shadow-2xl backdrop-blur-md">
+              <div className="px-2 py-1 text-[10px] text-slate-400">
+                {tx("个人技能快捷指令（↑/↓ 选择，Enter/Tab 填充）", "Personal Skills (↑/↓ select, Enter/Tab insert)")}
+              </div>
+              {matchedSlashSkills.map((sk, idx) => (
+                <button
+                  key={sk.id}
+                  type="button"
+                  onClick={() => applySkill(sk)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                    idx === slashIndex
+                      ? "bg-indigo-600/25 text-indigo-100"
+                      : "text-slate-300 hover:bg-slate-800"
+                  }`}
                 >
-                  <img
-                    src={img.previewUrl}
-                    alt={img.name || "attachment"}
-                    className="h-full w-full object-cover"
-                  />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-mono text-[11px] text-indigo-300">/{sk.slug}</span>
+                    <span className="ml-2 font-medium text-slate-100">{sk.name}</span>
+                    {sk.description && (
+                      <span className="ml-2 truncate text-[10px] text-slate-400">
+                        {sk.description}
+                      </span>
+                    )}
+                  </div>
+                  <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                    {sk.category}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Knowledge RAG Sources Strip */}
+          {lastRagSources.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1.5 text-[10px] text-violet-200">
+              <BookOpen className="h-3 w-3 shrink-0 text-violet-400" />
+              <span>{tx("本轮引用知识笔记：", "Cited Notes:")}</span>
+              {lastRagSources.map((src) => (
+                <button
+                  key={src.doc_id}
+                  type="button"
+                  onClick={() => onNavigate("obsidian", { docId: src.doc_id })}
+                  className="rounded border border-violet-500/40 bg-slate-950/60 px-1.5 py-0.5 text-violet-200 hover:bg-violet-500/20"
+                  title={src.rel_path}
+                >
+                  [{src.index}] {src.title}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Global Selection Quick-Ask Banner */}
+          {quickSelectionText && (
+            <div className="mb-2 space-y-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-2.5 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <p className="line-clamp-2 text-[11px] text-slate-200">
+                  “{quickSelectionText}”
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setQuickSelectionText(null)}
+                  className="shrink-0 text-slate-400 hover:text-slate-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[10px]">
+                {(
+                  [
+                    [tx("解释这段内容", "Explain"), tx("请用通俗清晰的方式解释以下内容：\n\n", "Please clearly explain the following:\n\n")],
+                    [tx("精准翻译", "Translate"), tx("请将以下内容自然准确地翻译（中英互译）：\n\n", "Please translate the following naturally:\n\n")],
+                    [tx("提炼要点", "Summarize"), tx("请提炼以下内容的核心要点与可执行结论：\n\n", "Summarize key points and takeaways:\n\n")],
+                  ] as const
+                ).map(([label, prefix]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => {
+                      const txt = quickSelectionText;
+                      setQuickSelectionText(null);
+                      void handleSend(`${prefix}${txt}`);
+                    }}
+                    className="rounded-md border border-indigo-500/40 bg-slate-950/70 px-2 py-0.5 text-indigo-200 hover:bg-indigo-600/30"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Pending Document Attachment Chips */}
+          {pendingDocs.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              {pendingDocs.map((doc, idx) => (
+                <div
+                  key={`${doc.filename}-${idx}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/35 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200"
+                >
+                  <FileText className="h-3.5 w-3.5 text-indigo-400" />
+                  <span className="max-w-[160px] truncate font-medium">{doc.filename}</span>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {doc.char_count} {tx("字", "ch")}
+                  </span>
                   <button
                     type="button"
-                    onClick={() =>
-                      setPendingImages((prev) => prev.filter((_, idx) => idx !== i))
-                    }
-                    className="absolute right-0.5 top-0.5 rounded-full bg-slate-950/80 p-0.5 text-slate-200 hover:bg-rose-600"
+                    disabled={savingDocName === doc.filename}
+                    onClick={() => void handleSaveDocToNotes(doc)}
+                    className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-violet-300 hover:bg-violet-500/20 disabled:opacity-50"
+                    title={tx("一键存为知识笔记", "Save to Knowledge Notes")}
+                  >
+                    {savingDocName === doc.filename ? "..." : tx("存笔记", "Save Note")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingDocs((prev) => prev.filter((_, i) => i !== idx))}
+                    className="text-slate-400 hover:text-rose-400"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -1632,31 +2576,95 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
               ))}
             </div>
           )}
-          <div className="flex items-end gap-2">
-            <input
-              ref={imageInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files) void handleAttachImageFiles(e.target.files);
-                e.target.value = "";
-              }}
-            />
-            <button
-              type="button"
-              disabled={streaming || pendingImages.length >= 4}
-              onClick={() => imageInputRef.current?.click()}
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-300 hover:border-indigo-500/50 hover:text-indigo-300 disabled:opacity-45"
-              title={tx("上传图片（也支持直接粘贴截图，最多 4 张）", "Attach images (or paste screenshot, max 4)")}
-            >
-              <ImagePlus className="h-4 w-4" />
-            </button>
+
+          {pendingImages.length > 0 && (
+            <div className="mb-2 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {pendingImages.map((img, i) => (
+                  <div
+                    key={`${img.name || "img"}-${i}`}
+                    className="relative h-14 w-14 overflow-hidden rounded-lg border border-slate-700 bg-slate-900"
+                  >
+                    <img
+                      src={img.previewUrl}
+                      alt={img.name || "attachment"}
+                      className="h-full w-full object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingImages((prev) => prev.filter((_, idx) => idx !== i))
+                      }
+                      className="absolute right-0.5 top-0.5 rounded-full bg-slate-950/80 p-0.5 text-slate-200 hover:bg-rose-600"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[10px]">
+                {(
+                  [
+                    tx("解释这张图", "Explain this image"),
+                    tx("提取图中文字", "Extract text"),
+                    tx("识别金额帮我记账", "Record expense from receipt"),
+                    tx("讲解这道题", "Explain this problem"),
+                  ] as const
+                ).map((quickPrompt) => (
+                  <button
+                    key={quickPrompt}
+                    type="button"
+                    onClick={() => void handleSend(quickPrompt)}
+                    className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300 hover:border-indigo-500/50 hover:text-indigo-200"
+                  >
+                    {quickPrompt}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files) void handleAttachImageFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <input
+            ref={docInputRef}
+            type="file"
+            accept=".pdf,.docx,.doc,.md,.txt,.csv,.json,.yaml,.yml,.py,.ts,.tsx,.js,.jsx,.rs,.go,.sql,.html,.log"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files) void handleAttachDocFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <input
+            ref={audioCaptureInputRef}
+            type="file"
+            accept="audio/*"
+            capture="user"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleFallbackAudioUpload(f);
+              e.target.value = "";
+            }}
+          />
+          <div className="rounded-2xl border border-slate-700/80 bg-slate-900/95 transition-colors focus-within:border-indigo-500/80">
             <textarea
               rows={2}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setSlashIndex(0);
+              }}
               onPaste={(e) => {
                 const items = Array.from(e.clipboardData?.items || []);
                 const imgFiles = items
@@ -1668,36 +2676,160 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
                 }
               }}
               onKeyDown={(e) => {
+                if (matchedSlashSkills.length > 0) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setSlashIndex((i) => (i + 1) % matchedSlashSkills.length);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setSlashIndex((i) => (i - 1 + matchedSlashSkills.length) % matchedSlashSkills.length);
+                    return;
+                  }
+                  if ((e.key === "Enter" || e.key === "Tab") && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    applySkill(matchedSlashSkills[slashIndex] || matchedSlashSkills[0]);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setInput("");
+                    return;
+                  }
+                }
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   void handleSend();
                 }
               }}
-              placeholder={t("chat.inputPlaceholder")}
-              className="max-h-40 min-h-[44px] flex-1 resize-none rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs leading-relaxed text-slate-100 outline-none focus:border-indigo-500"
+              placeholder={tx(
+                "输入消息、键入 / 呼出个人技能，或拖入 PDF/Word/图片... (Enter 发送)",
+                "Type a message, / for skills, or drop PDF/Word/images... (Enter to send)"
+              )}
+              className="max-h-44 min-h-[52px] w-full resize-none bg-transparent px-3.5 pb-1.5 pt-2.5 text-xs leading-relaxed text-slate-100 placeholder:text-slate-500 outline-none"
             />
-            {streaming ? (
-              <button
-                type="button"
-                onClick={handleStop}
-                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-medium text-white hover:bg-rose-500"
-              >
-                <Square className="h-3.5 w-3.5" />
-                {t("chat.stop")}
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={
-                  (!input.trim() && pendingImages.length === 0) || enabledProviders.length === 0
-                }
-                onClick={() => void handleSend()}
-                className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
-              >
-                <Send className="h-3.5 w-3.5" />
-                {t("chat.send")}
-              </button>
-            )}
+            <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-0.5">
+              {/* Bottom-left: Image, Document, Screenshot, Write-Confirm Shield */}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={streaming || pendingImages.length >= 4}
+                  onClick={() => imageInputRef.current?.click()}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-indigo-300 disabled:opacity-40"
+                  title={tx("上传图片（也支持直接粘贴截图，最多 4 张）", "Attach images (or paste screenshot, max 4)")}
+                >
+                  <ImagePlus className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={streaming || uploadingDoc || pendingDocs.length >= 4}
+                  onClick={() => docInputRef.current?.click()}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-indigo-300 disabled:opacity-40"
+                  title={tx("上传文档（PDF / Word / Markdown / CSV / 代码，也支持拖入）", "Attach documents (PDF, DOCX, MD, CSV, code)")}
+                >
+                  <Paperclip className={`h-4 w-4 ${uploadingDoc ? "animate-pulse text-indigo-400" : ""}`} />
+                </button>
+                {isTauriRuntime() && (
+                  <button
+                    type="button"
+                    disabled={streaming}
+                    onClick={() => void invokeTauriCommand("trigger_screenshot_ask")}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-indigo-300 disabled:opacity-40"
+                    title={tx("截屏问 AI (⌥⇧S)", "Screenshot Q&A (⌥⇧S)")}
+                  >
+                    <Camera className="h-4 w-4" />
+                  </button>
+                )}
+                {agentEnabled && (
+                  <span className="group relative inline-flex">
+                    <button
+                      type="button"
+                      disabled={streaming}
+                      onClick={() => void handleToggleAutoApproveWrites()}
+                      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition disabled:opacity-40 ${
+                        autoApproveWrites
+                          ? "bg-amber-500/15 text-amber-400 hover:bg-amber-500/25"
+                          : "text-emerald-400 hover:bg-slate-800 hover:text-emerald-300"
+                      }`}
+                      title={
+                        autoApproveWrites
+                          ? tx(
+                              "当前：自动放行写入（点击恢复「写入二次确认」）",
+                              "Auto-approve writes ON (click to require write confirmation)"
+                            )
+                          : tx(
+                              "当前：写入二次确认已开启（AI 写入前弹窗确认，点击切换为自动放行）",
+                              "Write confirmation ON (click to auto-approve writes in this chat)"
+                            )
+                      }
+                      aria-label={
+                        autoApproveWrites
+                          ? tx("自动放行写入", "Auto-approve writes")
+                          : tx("写入二次确认", "Confirm writes")
+                      }
+                    >
+                      {autoApproveWrites ? (
+                        <ShieldAlert className="h-4 w-4" />
+                      ) : (
+                        <ShieldCheck className="h-4 w-4" />
+                      )}
+                    </button>
+                    <span className="pointer-events-none absolute bottom-full left-0 z-30 mb-1.5 hidden w-max max-w-xs whitespace-nowrap rounded-lg border border-slate-700 bg-slate-900/95 px-2.5 py-1.5 text-[11px] text-slate-200 shadow-xl backdrop-blur-md group-hover:block">
+                      {autoApproveWrites
+                        ? tx(
+                            "自动放行写入：AI 执行写入工具将直接运行（点击恢复二次确认）",
+                            "Auto-approve writes: write tools run directly (click to confirm)"
+                          )
+                        : tx(
+                            "写入二次确认：AI 执行写入操作前会征求你确认（点击切换自动放行）",
+                            "Confirm writes: prompts before any write action (click to auto-approve)"
+                          )}
+                    </span>
+                  </span>
+                )}
+              </div>
+
+              {/* Bottom-right: Voice (always visible left of Send) + Send / Stop */}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={streaming}
+                  onClick={() => void toggleVoiceDictation()}
+                  className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition disabled:opacity-40 ${
+                    voiceRecording
+                      ? "animate-pulse bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/60"
+                      : "text-slate-400 hover:bg-slate-800 hover:text-indigo-300"
+                  }`}
+                  title={voiceRecording ? tx("停止语音输入", "Stop voice input") : tx("语音输入", "Voice input")}
+                >
+                  {voiceRecording ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                </button>
+                {streaming ? (
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-medium text-white transition hover:bg-rose-500"
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                    {t("chat.stop")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={
+                      (!input.trim() && pendingImages.length === 0 && pendingDocs.length === 0) ||
+                      enabledProviders.length === 0
+                    }
+                    onClick={() => void handleSend()}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-40"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {t("chat.send")}
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
           {activeConv && (
             <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-500">
@@ -1856,12 +2988,151 @@ export function ChatView({ refreshSignal, initialConversationId, onNavigate }: P
         </div>
       )}
 
+      {/* Chat-to-Skill Distillation Preview & Save Modal */}
+      {skillDraftModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+          onClick={() => !savingDistilledSkill && setSkillDraftModal(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleSaveDistilledSkill(e)}
+            className="w-full max-w-xl space-y-3 rounded-2xl border border-slate-700 bg-slate-900 p-5 text-xs shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400">
+                  <Wand2 className="h-4 w-4" />
+                </span>
+                <div>
+                  <div className="text-sm font-semibold text-slate-100">
+                    {tx("总结对话转化为本地技能", "Save Conversation as Local Skill")}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {skillDraftModal.generatedByLlm
+                      ? tx("已由 AI 提炼为可复用模板，核对或微调后保存即可在对话中用 / 调用", "Distilled by AI — review & save to invoke via / in Chat")
+                      : tx("已按本地规则整理模板，可按需微调后保存", "Drafted locally — refine and save")}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSkillDraftModal(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <label className="space-y-1">
+                <span className="text-[11px] text-slate-400">{tx("技能名称 *", "Skill Name *")}</span>
+                <input
+                  required
+                  value={skillDraftModal.name}
+                  onChange={(e) =>
+                    setSkillDraftModal({ ...skillDraftModal, name: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 outline-none focus:border-indigo-500"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-slate-400">{tx("/快捷指令", "/Slug")}</span>
+                <input
+                  value={skillDraftModal.slug}
+                  onChange={(e) =>
+                    setSkillDraftModal({ ...skillDraftModal, slug: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-slate-100 outline-none focus:border-indigo-500"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[11px] text-slate-400">{tx("分类", "Category")}</span>
+                <select
+                  value={skillDraftModal.category}
+                  onChange={(e) =>
+                    setSkillDraftModal({ ...skillDraftModal, category: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 outline-none focus:border-indigo-500"
+                >
+                  <option value="work">{tx("效率办公", "Work")}</option>
+                  <option value="investing">{tx("投资研究", "Investing")}</option>
+                  <option value="research">{tx("深度调研", "Research")}</option>
+                  <option value="dev">{tx("AI 编程", "Coding")}</option>
+                  <option value="study">{tx("K12 学习", "Study")}</option>
+                  <option value="general">{tx("通用", "General")}</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-400">{tx("一句话简介", "Description")}</span>
+              <input
+                value={skillDraftModal.description || ""}
+                onChange={(e) =>
+                  setSkillDraftModal({ ...skillDraftModal, description: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 outline-none focus:border-indigo-500"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] text-slate-400">
+                {tx("可复用提示词模板（保留 {{input}} 作为未来输入占位）", "Reusable Prompt Template (keep {{input}} placeholder)")}
+              </span>
+              <textarea
+                required
+                rows={8}
+                value={skillDraftModal.prompt_template}
+                onChange={(e) =>
+                  setSkillDraftModal({ ...skillDraftModal, prompt_template: e.target.value })
+                }
+                className="w-full resize-y rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 leading-relaxed text-slate-100 outline-none focus:border-indigo-500"
+              />
+            </label>
+
+            <div className="flex items-center justify-end gap-2 border-t border-slate-800 pt-3">
+              <button
+                type="button"
+                disabled={savingDistilledSkill}
+                onClick={() => setSkillDraftModal(null)}
+                className="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800"
+              >
+                {tx("取消", "Cancel")}
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  savingDistilledSkill ||
+                  !skillDraftModal.name.trim() ||
+                  !skillDraftModal.prompt_template.trim()
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {savingDistilledSkill ? tx("保存中...", "Saving...") : tx("保存为本地技能", "Save Local Skill")}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       <MemoryDrawer
         open={showMemoryDrawer}
         onClose={() => setShowMemoryDrawer(false)}
         refreshSignal={refreshSignal}
       />
-      <ToolsMcpDrawer open={showToolsDrawer} onClose={() => setShowToolsDrawer(false)} />
+      <ToolsMcpDrawer
+        open={showToolsDrawer}
+        onClose={() => setShowToolsDrawer(false)}
+        onManageInPlugins={() => onNavigate("plugins", { pluginTab: "mcp" })}
+      />
+      <SkillsDrawer
+        open={showSkillsDrawer}
+        onClose={() => setShowSkillsDrawer(false)}
+        onUseSkill={applySkill}
+        onManageInPlugins={() => onNavigate("plugins", { pluginTab: "skills" })}
+      />
     </div>
   );
 }
@@ -1910,6 +3181,42 @@ function ToolCallsBlock({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [clippingUrl, setClippingUrl] = useState<string | null>(null);
+  const [clippedUrls, setClippedUrls] = useState<Record<string, boolean>>({});
+
+  // Extract deduplicated web sources from web_search / read_web_pages tool results
+  const webSources: Array<{ index?: number; title: string; url: string; domain?: string }> = [];
+  const seenUrls = new Set<string>();
+  for (const c of calls) {
+    const rawSources = c.result && Array.isArray(c.result.sources) ? c.result.sources : [];
+    for (const item of rawSources) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const url = typeof rec.url === "string" ? rec.url.trim() : "";
+      if (!url || !url.startsWith("http") || seenUrls.has(url)) continue;
+      seenUrls.add(url);
+      webSources.push({
+        index: typeof rec.index === "number" ? rec.index : undefined,
+        title: typeof rec.title === "string" && rec.title.trim() ? rec.title.trim() : url,
+        url,
+        domain: typeof rec.domain === "string" ? rec.domain : undefined,
+      });
+    }
+  }
+
+  const handleQuickClip = async (url: string, title: string) => {
+    if (clippingUrl || clippedUrls[url]) return;
+    setClippingUrl(url);
+    try {
+      await api.clipUrl({ url, title });
+      setClippedUrls((prev) => ({ ...prev, [url]: true }));
+    } catch {
+      // silent fallback
+    } finally {
+      setClippingUrl(null);
+    }
+  };
+
   return (
     <div className="rounded-xl border border-slate-800/90 bg-slate-900/60 px-2.5 py-1.5 text-[11px] text-slate-300">
       <button
@@ -1919,7 +3226,7 @@ function ToolCallsBlock({
       >
         <Wrench className="h-3.5 w-3.5 text-emerald-400" />
         <span>
-          {tx(`调用了 ${calls.length} 个本地工具`, `Used ${calls.length} local tool(s)`)}
+          {tx(`调用了 ${calls.length} 个工具`, `Used ${calls.length} tool(s)`)}
         </span>
         <span className="ml-1 truncate font-mono text-[10px] text-slate-400">
           {calls.map((c) => c.label || c.name).join(" · ")}
@@ -1930,6 +3237,45 @@ function ToolCallsBlock({
           <ChevronRight className="ml-auto h-3.5 w-3.5 shrink-0" />
         )}
       </button>
+      {webSources.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-1.5 border-t border-slate-800/60 pt-1.5">
+          <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+            <Globe className="h-3 w-3 text-cyan-400" />
+            {tx("参考来源", "Sources")}:
+          </span>
+          {webSources.slice(0, 8).map((src, idx) => (
+            <span
+              key={src.url}
+              className="inline-flex max-w-full items-center gap-1 rounded-md border border-slate-800 bg-slate-950/75 px-1.5 py-0.5 text-[10px] text-slate-300"
+            >
+              <a
+                href={src.url}
+                target="_blank"
+                rel="noreferrer"
+                title={src.title}
+                className="inline-flex max-w-[200px] items-center gap-1 truncate text-cyan-300 hover:underline"
+              >
+                <span className="font-mono text-slate-400">[{src.index ?? idx + 1}]</span>
+                <span className="truncate">{src.domain || src.title}</span>
+                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+              </a>
+              <button
+                type="button"
+                onClick={() => void handleQuickClip(src.url, src.title)}
+                disabled={clippingUrl === src.url || Boolean(clippedUrls[src.url])}
+                title={tx("剪藏到 Obsidian", "Clip to Obsidian")}
+                className="ml-0.5 rounded px-1 text-[9px] text-slate-400 hover:bg-slate-800 hover:text-indigo-300 disabled:text-emerald-400"
+              >
+                {clippedUrls[src.url]
+                  ? tx("已剪藏", "Saved")
+                  : clippingUrl === src.url
+                    ? "..."
+                    : tx("剪藏", "Clip")}
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
       {open && (
         <div className="mt-2 space-y-2 border-t border-slate-800/70 pt-2">
           {calls.map((c) => {

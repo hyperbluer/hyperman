@@ -70,55 +70,110 @@ interface ChangelogMeta {
 
 const FALLBACK_LATEST: LatestMeta = {
   app_name: "Hyperman",
-  latest_version: "0.2.0",
-  released_at: "2026-12-21",
+  latest_version: "0.3.0",
+  released_at: "2026-12-23",
   website_url: "https://hyperman.space",
   email: "service@hyperman.space",
   repo_url: "https://github.com/hyperbluer/hyperman",
   changelog_url: CHANGELOG_JSON_URL,
   summary: {
     "zh-CN":
-      "v0.2.0 重大升级：全新原生个人助理智能体（丰富本地工具 + 写入二次确认/自动放行开关）、短期/中期/长期三层记忆中心（Obsidian Memory.md 双向同步 + FTS5/Embedding 混合检索）、标准 MCP Client（stdio/HTTP）、主对话多模态贴图识图及微信 /ask、/记住 联动。",
+      "v0.3.0 重大升级：全新「插件中心」（统一管理 MCP / 技能 / 记忆 / 联网搜索 / 语音转写）、自然语言定时自动化、开箱联网搜索与网页深度阅读（支持百度千帆/博查/智谱与免 Key 兜底）、对话本地文档附件与知识库语义 RAG、对话一键转为个人技能、语音优先输入（手机按住说话 + 微信语音条）、桌面全局划词/截屏问 AI、自定义驾驶舱板块与免卸载一键自动更新。",
     "zh-TW":
-      "v0.2.0 重大升級：全新原生個人助理智能體（豐富本機工具 + 寫入二次確認/自動放行開關）、短期/中期/長期三層記憶中心（Obsidian Memory.md 雙向同步 + FTS5/Embedding 混合檢索）、標準 MCP Client（stdio/HTTP）、主對話多模態貼圖識圖及微信 /ask、/記住 聯動。",
+      "v0.3.0 重大升級：全新「外掛中心」（統一管理 MCP / 技能 / 記憶 / 聯網搜尋 / 語音轉寫）、自然語言定時自動化、開箱聯網搜尋與網頁深度閱讀（支援百度千帆/博查/智譜與免 Key 備援）、對話本機文件附件與知識庫語意 RAG、對話一鍵轉為個人技能、語音優先輸入（手機按住說話 + 微信語音條）、桌面全域劃詞/截圖問 AI、自訂駕駛艙板塊與免解除安裝一鍵自動更新。",
     "en-US":
-      "v0.2.0 Major Release: Native Personal Assistant Agent (rich local tools + write confirmation & per-thread auto-approve), 3-Tier Personal Memory (two-way Obsidian Memory.md sync + FTS5/Embedding hybrid search), Standard MCP Client (stdio & HTTP), Multimodal Image Chat, and WeChat /ask & /remember commands.",
+      "v0.3.0 Major Release: New Plugins Hub (MCP, Skills, Memory, Web Search & Voice STT), Natural-Language Scheduled AI Routines, Out-of-the-Box Web Search & Deep Reading (Baidu/Bocha/Zhipu + zero-key fallback), Chat Document Attachments & Knowledge RAG, 1-Click Chat-to-Skill Distillation, Voice-First Input (Mobile Hold-to-Talk & WeChat Voice Notes), Desktop Global Selection/Screenshot Q&A, Customizable Cockpit Cards, and Zero-Uninstall Auto-Updater.",
   },
   downloads: {
     macos_arm64: {
       available: true,
       label: "macOS (Apple Silicon M1/M2/M3/M4)",
-      filename: "Hyperman_0.2.0_aarch64.dmg",
-      size: "~33 MB",
-      url: "https://hyperman.space/downloads/Hyperman_0.2.0_aarch64.dmg",
+      filename: "Hyperman_0.3.0_aarch64.dmg",
+      size: "~34 MB",
+      url: "https://hyperman.space/downloads/Hyperman_0.3.0_aarch64.dmg",
       mirror_url:
-        "https://github.com/hyperbluer/hyperman/releases/latest/download/Hyperman_0.2.0_aarch64.dmg",
+        "https://github.com/hyperbluer/hyperman/releases/latest/download/Hyperman_0.3.0_aarch64.dmg",
     },
     macos_x64: {
       available: true,
       label: "macOS (Intel x64)",
-      filename: "Hyperman_0.2.0_x64.dmg",
-      size: "~32 MB",
-      url: "https://hyperman.space/downloads/Hyperman_0.2.0_x64.dmg",
+      filename: "Hyperman_0.3.0_x64.dmg",
+      size: "~33 MB",
+      url: "https://hyperman.space/downloads/Hyperman_0.3.0_x64.dmg",
       mirror_url:
-        "https://github.com/hyperbluer/hyperman/releases/latest/download/Hyperman_0.2.0_x64.dmg",
+        "https://github.com/hyperbluer/hyperman/releases/latest/download/Hyperman_0.3.0_x64.dmg",
     },
     windows_x64: {
       available: true,
       label: "Windows 10/11 (x64)",
-      filename: "Hyperman_0.2.0_x64-setup.exe",
-      size: "~44 MB",
-      url: "https://hyperman.space/downloads/Hyperman_0.2.0_x64-setup.exe",
+      filename: "Hyperman_0.3.0_x64-setup.exe",
+      size: "~45 MB",
+      url: "https://hyperman.space/downloads/Hyperman_0.3.0_x64-setup.exe",
       mirror_url:
-        "https://github.com/hyperbluer/hyperman/releases/latest/download/Hyperman_0.2.0_x64-setup.exe",
+        "https://github.com/hyperbluer/hyperman/releases/latest/download/Hyperman_0.3.0_x64-setup.exe",
     },
   },
 };
 
 const FALLBACK_CHANGELOG: ChangelogMeta = {
   app_name: "Hyperman",
-  updated_at: "2026-12-21",
+  updated_at: "2026-12-23",
   releases: [
+    {
+      version: "0.3.0",
+      released_at: "2026-12-23",
+      title: {
+        "zh-CN": "插件中心、定时自动化、开箱联网阅读、语音优先与全局体验升级",
+        "zh-TW": "外掛中心、定時自動化、開箱聯網閱讀、語音優先與全域體驗升級",
+        "en-US": "Plugins Hub, Scheduled AI Routines, Web Reading, Voice-First & UX Overhaul",
+      },
+      items: [
+        {
+          type: "new",
+          text: {
+            "zh-CN":
+              "全新「插件中心」与个人技能闭环：在 AI 对话下方独立汇聚 MCP、技能、记忆、联网搜索与语音转写五大扩展配置；智能体新增技能读写与 MCP 查询工具，支持在对话顶栏一键将对话沉淀为本地个人技能。",
+            "zh-TW":
+              "全新「外掛中心」與個人技能閉環：在 AI 對話下方獨立匯聚 MCP、技能、記憶、聯網搜尋與語音轉寫五大擴展設定；智能體新增技能讀寫與 MCP 查詢工具，支援在對話頂欄一鍵將對話沉澱為本機個人技能。",
+            "en-US":
+              "New Plugins Hub & Personal Skills Loop: Dedicated hub below AI Chat managing MCP, Skills, Memory, Web Search, and Voice STT; adds skill & MCP agent tools plus 1-click Chat-to-Skill distillation.",
+          },
+        },
+        {
+          type: "new",
+          text: {
+            "zh-CN":
+              "自然语言定时自动化（Personal Routines）与开箱联网阅读：支持自然语言/Cron 创建 AI 定时任务（含零 Token 每日早间晨报），支持试跑、日志与多通道投递；开箱联网搜索支持百度千帆 AI 搜索、博查、智谱、Tavily、Brave、SearXNG 及免 Key 国内直连兜底。",
+            "zh-TW":
+              "自然語言定時自動化（Personal Routines）與開箱聯網閱讀：支援自然語言/Cron 建立 AI 定時任務（含零 Token 每日早間晨報），支援試跑、日誌與多通道投遞；開箱聯網搜尋支援百度千帆 AI 搜尋、博查、智譜、Tavily、Brave、SearXNG 及免 Key 備援。",
+            "en-US":
+              "Scheduled AI Routines & Out-of-the-Box Web Reading: Create AI routines via natural language/cron (including a built-in zero-token Morning Brief) with dry-run, logs, and multi-channel delivery; web search supports Baidu, Bocha, Zhipu, Tavily, Brave, SearXNG, and zero-key fallback.",
+          },
+        },
+        {
+          type: "new",
+          text: {
+            "zh-CN":
+              "对话本地文档附件、知识笔记多级目录与语音优先交互：支持 PDF/Word/Markdown/CSV/代码附件注入与知识库混合语义 RAG；知识笔记支持自定义多级目录、批量导入、折叠树与安全删除确认；新增手机 PWA 按住说话、微信语音条指挥与桌面全局划词（Option+Shift+A）/截屏（Option+Shift+S）问 AI。",
+            "zh-TW":
+              "對話本機文件附件、知識筆記多級目錄與語音優先互動：支援 PDF/Word/Markdown/CSV/程式碼附件注入與知識庫混合語意 RAG；知識筆記支援自訂多級目錄、批次匯入、摺疊樹與安全刪除確認；新增手機 PWA 按住說話、微信語音條指揮與桌面全域劃詞/截圖問 AI。",
+            "en-US":
+              "Document Attachments, Multi-Level Notes & Voice-First UX: Attach PDF/Word/MD/CSV/code in Chat with Knowledge Notes hybrid RAG; custom nested note folders, batch import, collapsible tree & safe delete; Mobile Hold-to-Talk, WeChat voice-note commands, and global selection/screenshot Q&A.",
+          },
+        },
+        {
+          type: "improved",
+          text: {
+            "zh-CN":
+              "工作台与交互全面升级：支持角色场景预设、首页 6 大板块拖拽换位与显隐；AI 对话升级一体式输入框（含盾牌二次确认切换）、切页后台保活不丢流、自由上滑回最新与提问锚点快跳、复制/重新编辑；待办支持可视化重复规则；投资电报支持 20 条分页与全文模糊搜索；新增大模型自动赋能独立页签、自定义 API 保存前连通性测试及免卸载一键自动更新。",
+            "zh-TW":
+              "工作台與互動全面升級：支援角色場景預設、首頁 6 大板塊拖曳換位與顯隱；AI 對話升級一體式輸入框（含盾牌二次確認切換）、切頁背景保活不丟串流、自由上滑回最新與提問錨點快跳、複製/重新編輯；待辦支援視覺化重複規則；投資電報支援 20 條分頁與全文模糊搜尋；新增大模型自動賦能獨立頁籤、自訂 API 儲存前連通性測試與免解除安裝一鍵自動更新。",
+            "en-US":
+              "Workspace & UX Overhaul: Role presets and customizable 6-card Today cockpit; unified Chat composer with shield write-confirm toggle, Keep-Alive background streaming, free scroll-up + jump-to-latest + prompt anchor jumper, and copy/re-edit; visual Todo recurrence picker; paginated + searchable Investing catalyst feed; dedicated LLM AI-routing tab, pre-save custom API connection test, and zero-uninstall auto-updater.",
+          },
+        },
+      ],
+    },
     {
       version: "0.2.0",
       released_at: "2026-12-21",
@@ -305,15 +360,41 @@ interface Props {
   onUpdateChecked?: (info: UpdateCheckResponse) => void;
 }
 
+type DownloadPlatformKey = "macos_arm64" | "macos_x64" | "windows_x64";
+
+const PLATFORM_OPTIONS: Array<{
+  key: DownloadPlatformKey;
+  zh: string;
+  en: string;
+}> = [
+  { key: "macos_arm64", zh: "macOS (Apple Silicon M 芯片)", en: "macOS (Apple Silicon)" },
+  { key: "macos_x64", zh: "macOS (Intel x64)", en: "macOS (Intel x64)" },
+  { key: "windows_x64", zh: "Windows 10/11 (x64)", en: "Windows 10/11 (x64)" },
+];
+
+function guessClientPlatform(): DownloadPlatformKey {
+  if (typeof navigator === "undefined") return "macos_arm64";
+  const ua = navigator.userAgent || "";
+  if (/Windows/i.test(ua)) return "windows_x64";
+  return "macos_arm64";
+}
+
 export function AboutView({ health, onUpdateChecked }: Props) {
   const { locale, tx } = useI18n();
-  const currentVersion = health?.version || "0.2.0";
+  const currentVersion = health?.version || "0.3.0";
 
   const [latest, setLatest] = useState<LatestMeta>(FALLBACK_LATEST);
   const [changelog, setChangelog] = useState<ChangelogMeta>(FALLBACK_CHANGELOG);
   const [syncState, setSyncState] = useState<"loading" | "online" | "fallback">("loading");
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [detectedPlatform, setDetectedPlatform] = useState<DownloadPlatformKey>(() =>
+    guessClientPlatform()
+  );
+  const [selectedPlatform, setSelectedPlatform] = useState<DownloadPlatformKey>(() =>
+    guessClientPlatform()
+  );
+  const userPickedPlatformRef = useRef(false);
   const onUpdateCheckedRef = useRef(onUpdateChecked);
   onUpdateCheckedRef.current = onUpdateChecked;
 
@@ -327,6 +408,20 @@ export function AboutView({ health, onUpdateChecked }: Props) {
         ]);
 
         let loadedLatest = false;
+        if (daemonCheckRes.status === "fulfilled" && daemonCheckRes.value) {
+          const info = daemonCheckRes.value;
+          if (
+            info.platform_key === "macos_arm64" ||
+            info.platform_key === "macos_x64" ||
+            info.platform_key === "windows_x64"
+          ) {
+            setDetectedPlatform(info.platform_key);
+            if (!userPickedPlatformRef.current) {
+              setSelectedPlatform(info.platform_key);
+            }
+          }
+        }
+
         if (daemonCheckRes.status === "fulfilled" && daemonCheckRes.value?.online) {
           const info = daemonCheckRes.value;
           onUpdateCheckedRef.current?.(info);
@@ -422,6 +517,8 @@ export function AboutView({ health, onUpdateChecked }: Props) {
   }, [loadRemoteMeta]);
 
   const hasNewVersion = compareSemver(latest.latest_version, currentVersion) > 0;
+  const activeDownload =
+    latest.downloads?.[selectedPlatform] ?? FALLBACK_LATEST.downloads?.[selectedPlatform];
 
   const copyText = async (key: string, value: string) => {
     try {
@@ -513,8 +610,8 @@ export function AboutView({ health, onUpdateChecked }: Props) {
 
         <p className="mt-4 text-sm leading-relaxed text-slate-300">
           {tx(
-            "Hyperman 将日常执行（收件箱 / 待办 / 提醒）、多模型 AI 对话与额度治理、多品类投资助手与股票 F10 深度档案、K12 轻量学习辅导、四大开发 Agent 指挥台、Obsidian 双向知识库与实用工具箱整合在一个完全属于你的本地工作台里。所有业务数据与模型密钥均安全保存在本机。",
-            "Hyperman unifies daily execution (Inbox / Todos / Reminders), multi-model AI chat & governance, multi-asset investing & F10 deep profiles, K12 study tutoring, 4-agent coding orchestration, Obsidian two-way sync, and sidebar utilities into one private local-first workbench."
+            "Hyperman 将日常执行（收件箱 / 知识笔记 / 待办 / 提醒与定时自动化）、多模型 AI 对话（文档附件 / 知识库 RAG / 个人技能 / 语音与划词截屏问答）、投资助手与股票 F10 档案、商业助手与人脉 CRM、K12 学习助手、AI 编程助手与实用工具箱整合在一个完全属于你的本地工作台里。所有业务数据与模型密钥均安全保存在本机。",
+            "Hyperman unifies daily execution (Inbox / Knowledge Notes / Todos / Reminders & AI Routines), multi-model AI chat (local doc attachments / Notes RAG / personal skills / voice & desktop quick-ask), Investing & F10 profiles, Business Assistant & CRM, K12 Study Assistant, AI Coding Assistant, and sidebar utilities into one private local-first workbench."
           )}
         </p>
 
@@ -536,8 +633,8 @@ export function AboutView({ health, onUpdateChecked }: Props) {
                 <WifiOff className="h-3.5 w-3.5 text-amber-400" />
                 <span>
                   {tx(
-                    "暂未连接到官网元数据接口（离线或官网尚未部署），当前展示软件内置版本信息",
-                    "Could not reach hyperman.space/meta (offline or not deployed yet); showing built-in info"
+                    "暂未连接到官网元数据接口，当前展示软件内置版本信息",
+                    "Could not reach update service; showing built-in version info"
                   )}
                 </span>
               </>
@@ -575,12 +672,12 @@ export function AboutView({ health, onUpdateChecked }: Props) {
               }}
               className="truncate text-sm font-semibold text-indigo-300 hover:underline"
             >
-              {latest.website_url.replace(/^https?:\/\//, "")}
+              {latest.website_url.replace(/^https?:\/\//, "").replace(/\/+$/, "")}
             </a>
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
-                onClick={() => void copyText("web", latest.website_url)}
+                onClick={() => void copyText("web", latest.website_url.replace(/\/+$/, ""))}
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
                 title={tx("复制地址", "Copy URL")}
               >
@@ -697,37 +794,44 @@ export function AboutView({ health, onUpdateChecked }: Props) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {latest.downloads?.macos_arm64?.available && latest.downloads.macos_arm64.url && (
+            <select
+              aria-label={tx("选择下载平台", "Select platform")}
+              value={selectedPlatform}
+              onChange={(e) => {
+                userPickedPlatformRef.current = true;
+                setSelectedPlatform(e.target.value as DownloadPlatformKey);
+              }}
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-200 outline-none focus:border-indigo-500"
+            >
+              {PLATFORM_OPTIONS.map((opt) => (
+                <option key={opt.key} value={opt.key}>
+                  {tx(opt.zh, opt.en)}
+                  {opt.key === detectedPlatform ? tx(" · 当前设备", " · Current") : ""}
+                </option>
+              ))}
+            </select>
+            {activeDownload?.available && activeDownload.url ? (
               <a
-                href={latest.downloads.macos_arm64.url}
+                href={activeDownload.url}
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => {
                   e.preventDefault();
-                  void openExternalUrl(latest.downloads!.macos_arm64!.url);
+                  void openExternalUrl(activeDownload.url);
                 }}
+                title={activeDownload.filename}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500"
               >
                 <Download className="h-3.5 w-3.5" />
                 {hasNewVersion
-                  ? tx(`下载新版 v${latest.latest_version} (M 芯片)`, `Download v${latest.latest_version} (Apple Silicon)`)
-                  : tx("下载 Mac (M 芯片) 安装包", "Download Mac (Apple Silicon)")}
+                  ? tx(`下载新版 v${latest.latest_version}`, `Download v${latest.latest_version}`)
+                  : tx("下载安装包", "Download Installer")}
+                {activeDownload.size ? ` (${activeDownload.size})` : ""}
               </a>
-            )}
-            {latest.downloads?.macos_x64?.available && latest.downloads.macos_x64.url && (
-              <a
-                href={latest.downloads.macos_x64.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => {
-                  e.preventDefault();
-                  void openExternalUrl(latest.downloads!.macos_x64!.url);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-3.5 py-2 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25"
-              >
-                <Download className="h-3.5 w-3.5" />
-                {tx("Mac (Intel) 安装包", "Mac (Intel)")}
-              </a>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2 text-xs text-slate-500">
+                {tx("该平台安装包筹备中", "Coming soon")}
+              </span>
             )}
           </div>
         </div>
@@ -741,7 +845,11 @@ export function AboutView({ health, onUpdateChecked }: Props) {
         <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-slate-400">
           <span className="rounded-lg border border-slate-800 bg-slate-950/50 px-2.5 py-1">
             {tx("macOS M 系列芯片：", "macOS Apple Silicon: ")}
-            <strong className="text-emerald-300">
+            <strong
+              className={
+                latest.downloads?.macos_arm64?.available ? "text-emerald-300" : "text-amber-300"
+              }
+            >
               {latest.downloads?.macos_arm64?.available
                 ? tx("已提供", "Available")
                 : tx("筹备中", "Soon")}
@@ -749,7 +857,11 @@ export function AboutView({ health, onUpdateChecked }: Props) {
           </span>
           <span className="rounded-lg border border-slate-800 bg-slate-950/50 px-2.5 py-1">
             {tx("macOS Intel 芯片：", "macOS Intel: ")}
-            <strong className="text-amber-300">
+            <strong
+              className={
+                latest.downloads?.macos_x64?.available ? "text-emerald-300" : "text-amber-300"
+              }
+            >
               {latest.downloads?.macos_x64?.available
                 ? tx("已提供", "Available")
                 : tx("预留 · 敬请期待", "Coming Soon")}
@@ -757,7 +869,11 @@ export function AboutView({ health, onUpdateChecked }: Props) {
           </span>
           <span className="rounded-lg border border-slate-800 bg-slate-950/50 px-2.5 py-1">
             {tx("Windows 10/11：", "Windows 10/11: ")}
-            <strong className="text-amber-300">
+            <strong
+              className={
+                latest.downloads?.windows_x64?.available ? "text-emerald-300" : "text-amber-300"
+              }
+            >
               {latest.downloads?.windows_x64?.available
                 ? tx("已提供", "Available")
                 : tx("预留 · 敬请期待", "Coming Soon")}
@@ -775,9 +891,6 @@ export function AboutView({ health, onUpdateChecked }: Props) {
               {tx("更新日志", "Changelog")}
             </h2>
           </div>
-          <span className="font-mono text-[11px] text-slate-500">
-            hyperman.space/meta/changelog.json
-          </span>
         </div>
 
         <div className="mt-4 space-y-5">

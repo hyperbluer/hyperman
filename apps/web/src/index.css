@@ -36,6 +36,7 @@ html[data-theme="light"] {
   --color-indigo-400: #4f46e5;
   --color-indigo-300: #4338ca;
   --color-indigo-200: #3730a3;
+  --color-indigo-100: #312e81;
 
   --color-emerald-200: #065f46;
   --color-emerald-300: #047857;
@@ -87,6 +88,7 @@ html[data-theme="scifi"] {
   --color-indigo-400: #22d3ee;
   --color-indigo-300: #67e8f9;
   --color-indigo-200: #a5f3fc;
+  --color-indigo-100: #cffafe;
 }
 
 /* --- Cozy Cute Theme (女生 · 可爱温馨樱花奶油) --- */
@@ -112,6 +114,7 @@ html[data-theme="cozy"] {
   --color-indigo-400: #db2777;
   --color-indigo-300: #be185d;
   --color-indigo-200: #9d174d;
+  --color-indigo-100: #831843;
 
   --color-emerald-200: #065f46;
   --color-emerald-300: #047857;

@@ -12,11 +12,11 @@ import shutil
 import threading
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import yaml
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
@@ -26,7 +26,7 @@ from app.config import settings
 from app.core.ids import new_ulid, utc_now_iso
 from app.core.sanitizer import assert_no_secrets
 from app.db.database import delete_obsidian_fts, get_session_factory, upsert_obsidian_fts
-from app.db.models import ObsidianDoc
+from app.db.models import MemoryVector, ObsidianDoc
 
 logger = logging.getLogger("hyperman.obsidian")
 
@@ -322,6 +322,148 @@ class ObsidianSyncManager:
             return file_path.name
         return file_path.resolve().relative_to(root).as_posix()
 
+    def normalize_managed_subdir(self, raw_subdir: str) -> str:
+        """Normalize a user-provided folder path relative to managed_root."""
+        cleaned = (raw_subdir or "").replace("\\", "/").strip().strip("/")
+        prefix = settings.obsidian_managed_prefix.strip().strip("/")
+        if prefix and (cleaned == prefix or cleaned.startswith(f"{prefix}/")):
+            cleaned = cleaned[len(prefix) :].strip("/")
+        if not cleaned:
+            raise ValueError("目录名称不能为空")
+        parts = PurePosixPath(cleaned).parts
+        safe_parts: list[str] = []
+        for part in parts:
+            seg = part.strip()
+            if not seg or seg in {".", ".."}:
+                raise ValueError(f"非法目录路径：{raw_subdir}")
+            if seg.startswith("."):
+                raise ValueError(f"目录名不能以点号开头：{seg}")
+            if re.search(r'[<>:"|?*\x00-\x1f]', seg):
+                raise ValueError(f"目录名包含非法字符：{seg}")
+            safe_parts.append(seg)
+        return "/".join(safe_parts)
+
+    def list_managed_folders(self) -> list[str]:
+        """Return all managed subdirs (including empty custom folders) under managed_root."""
+        managed = self.managed_root
+        if not managed or not managed.exists():
+            return []
+        managed_resolved = managed.resolve()
+        folders: set[str] = set()
+        for dirpath, dirnames, _filenames in os.walk(managed_resolved):
+            # Skip hidden folders such as .obsidian / .trash / .git
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            cur = Path(dirpath).resolve()
+            if cur == managed_resolved:
+                continue
+            try:
+                rel = cur.relative_to(managed_resolved).as_posix()
+            except ValueError:
+                continue
+            if rel and not any(part.startswith(".") for part in PurePosixPath(rel).parts):
+                folders.add(rel)
+        return sorted(folders)
+
+    def create_folder(self, raw_subdir: str) -> tuple[str, str]:
+        """Create a custom folder under managed_root and return (subdir, vault_rel_path)."""
+        managed = self.ensure_managed_dirs()
+        if not managed:
+            raise RuntimeError(
+                "OBSIDIAN_VAULT_PATH is not configured. Configure it in Settings first."
+            )
+        subdir = self.normalize_managed_subdir(raw_subdir)
+        managed_resolved = managed.resolve()
+        target_dir = (managed_resolved / subdir).resolve()
+        if not target_dir.is_relative_to(managed_resolved) or target_dir == managed_resolved:
+            raise ValueError(f"非法目录路径：{raw_subdir}")
+        target_dir.mkdir(parents=True, exist_ok=True)
+        return subdir, self._to_rel_path(target_dir)
+
+    def delete_doc(self, db: Session, doc: ObsidianDoc) -> str:
+        """Delete a note file from disk and remove its DB, FTS5, and vector records."""
+        root = self.vault_root
+        if not root:
+            raise RuntimeError("OBSIDIAN_VAULT_PATH is not configured")
+        file_path = (root / doc.rel_path).resolve()
+        if not file_path.is_relative_to(root):
+            raise ValueError(f"Invalid Obsidian document path: {doc.rel_path}")
+
+        doc_id = doc.id
+        rel_path = doc.rel_path
+        if file_path.exists() and file_path.is_file():
+            self.mark_internal_write(file_path, ttl_seconds=3.0)
+            file_path.unlink(missing_ok=True)
+
+        delete_obsidian_fts(db, doc_id)
+        db.execute(
+            delete(MemoryVector).where(
+                MemoryVector.entity_type == "obsidian",
+                MemoryVector.entity_id == doc_id,
+            )
+        )
+        db.delete(doc)
+        db.commit()
+        return rel_path
+
+    def delete_folder(
+        self,
+        db: Session,
+        raw_subdir: str,
+        *,
+        recursive: bool = False,
+    ) -> dict[str, Any]:
+        """Delete a folder under managed_root. Requires recursive=True when non-empty."""
+        managed = self.managed_root
+        if not managed:
+            raise RuntimeError("OBSIDIAN_VAULT_PATH is not configured")
+        subdir = self.normalize_managed_subdir(raw_subdir)
+        managed_resolved = managed.resolve()
+        target_dir = (managed_resolved / subdir).resolve()
+        if not target_dir.is_relative_to(managed_resolved) or target_dir == managed_resolved:
+            raise ValueError("不允许删除知识库根目录")
+        if not target_dir.exists() or not target_dir.is_dir():
+            raise FileNotFoundError(f"目录不存在：{subdir}")
+
+        folder_rel = self._to_rel_path(target_dir)
+        md_files = list(target_dir.rglob("*.md"))
+        any_entries = list(target_dir.iterdir())
+        if any_entries and not recursive:
+            raise PermissionError(
+                f"目录「{subdir}」非空（包含 {len(md_files)} 篇笔记 / {len(any_entries)} 个子项），"
+                "请确认后强制删除"
+            )
+
+        for md_file in md_files:
+            self.mark_internal_write(md_file, ttl_seconds=3.0)
+
+        prefix_match = f"{folder_rel}/"
+        docs = db.scalars(
+            select(ObsidianDoc).where(ObsidianDoc.rel_path.like(f"{prefix_match}%"))
+        ).all()
+        deleted_doc_ids: list[str] = []
+        for doc in docs:
+            deleted_doc_ids.append(doc.id)
+            delete_obsidian_fts(db, doc.id)
+            db.execute(
+                delete(MemoryVector).where(
+                    MemoryVector.entity_type == "obsidian",
+                    MemoryVector.entity_id == doc.id,
+                )
+            )
+            db.delete(doc)
+
+        if recursive:
+            shutil.rmtree(target_dir)
+        else:
+            target_dir.rmdir()
+
+        db.commit()
+        return {
+            "path": subdir,
+            "rel_path": folder_rel,
+            "deleted_docs": len(deleted_doc_ids),
+        }
+
     def remove_file_from_index(self, db: Session, file_path: Path) -> str | None:
         try:
             rel_path = self._to_rel_path(file_path)
@@ -332,6 +474,12 @@ class ObsidianSyncManager:
             return None
         doc_id = doc.id
         delete_obsidian_fts(db, doc_id)
+        db.execute(
+            delete(MemoryVector).where(
+                MemoryVector.entity_type == "obsidian",
+                MemoryVector.entity_id == doc_id,
+            )
+        )
         db.delete(doc)
         return doc_id
 

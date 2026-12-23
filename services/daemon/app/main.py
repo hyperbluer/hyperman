@@ -28,11 +28,15 @@ from app.api import (
     memories,
     obsidian,
     reminders,
+    routines,
     search,
+    skills,
     software,
+    speech,
     study,
     todos,
     toolbox,
+    web_search,
     wechat,
     ws,
 )
@@ -40,7 +44,9 @@ from app.config import settings
 from app.core.agent_hub import agent_hub
 from app.core.llm_client import ensure_builtin_llm_providers
 from app.core.obsidian_sync import obsidian_sync
+from app.core.routine_engine import ensure_builtin_routines
 from app.core.scheduler import daemon_scheduler
+from app.core.skills_engine import ensure_builtin_skills
 from app.core.telemetry import send_anonymous_ping
 from app.core.wechat_clawbot import wechat_clawbot
 from app.db.database import get_engine, get_session_factory, init_database
@@ -61,6 +67,8 @@ async def lifespan(_app: FastAPI):
     with get_session_factory()() as db:
         auth.load_runtime_settings_from_db(db)
         ensure_builtin_llm_providers(db)
+        ensure_builtin_routines(db)
+        ensure_builtin_skills(db)
         agent_hub.recover_stale_sessions(db)
         if settings.obsidian_vault_path:
             obsidian_sync.reindex_all(db)
@@ -127,6 +135,7 @@ def create_app() -> FastAPI:
     app.include_router(inbox.router)
     app.include_router(todos.router)
     app.include_router(reminders.router)
+    app.include_router(routines.router)
     app.include_router(investing.router)
     app.include_router(business.router)
     app.include_router(agents.router)
@@ -142,6 +151,9 @@ def create_app() -> FastAPI:
     app.include_router(obsidian.router)
     app.include_router(search.router)
     app.include_router(clipper.router)
+    app.include_router(skills.router)
+    app.include_router(speech.router)
+    app.include_router(web_search.router)
     app.include_router(wechat.router)
     app.include_router(ws.router)
 

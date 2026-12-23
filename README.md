@@ -14,6 +14,7 @@
 
 <p>
   <a href="https://hyperman.space"><img src="https://img.shields.io/badge/Website-hyperman.space-6366F1?style=flat-square&logo=googlechrome&logoColor=white" alt="Website" /></a>
+  <img src="https://img.shields.io/badge/Version-v0.3.0-8B5CF6?style=flat-square" alt="Version v0.3.0" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Docker%20%7C%20PWA-0EA5E9?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Tauri-v2-24C8D8?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/FastAPI-Python%203.12+-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
@@ -39,58 +40,66 @@
 
 ## 为什么选择 Hyperman？
 
-多数效率工具把你的工作流切碎在十几个孤立的 App 和云端 SaaS 里。**Hyperman** 采用 **「桌面端做重（指挥舱）+ 手机端做轻（遥控器）+ 7×24 本机守护中枢」** 的一体化架构，将日常执行、AI 多模型治理、本地编码智能体编排、Obsidian 知识库、多品类投研、K12 学习辅导与商业账本整合进同一个本地闭环：
+多数效率工具把你的工作流切碎在十几个孤立的 App 和云端 SaaS 里。**Hyperman** 采用 **「桌面端做重（指挥舱）+ 手机端做轻（遥控器）+ 7×24 本机守护中枢」** 的一体化架构，将日常执行、AI 对话与个人助理智能体、自然语言定时自动化、开箱联网阅读、知识笔记、投资助手、商业助手、K12 学习助手与 AI 编程助手整合进同一个本地闭环：
 
-- **本地优先，数据完全归你**：结构化状态存于本机 `SQLite (WAL + FTS5)`，长文知识双向同步至你的 **Obsidian Vault**（标准 Markdown，零锁定）；亦支持一键 **Docker 云端自托管**。
-- **开箱即用的原生桌面体验**：基于 **Tauri v2** 构建（独立安装包约 33 MB），内置免 Python 环境的独立 Sidecar 守护进程；支持菜单栏常驻、`Option+Space` 全局闪念悬浮窗、`Cmd+K` 全局命令面板与系统原生通知。
-- **随时随地的轻量移动控制**：无需安装额外手机 App，扫码即可通过 **iOS / Android PWA**、**微信 ClawBot** 与 **Bark** 随时语音收件、查看晨报、勾选待办、远程审批本机编码 Agent 的高危指令。
-- **统一 AI 中枢与零明文隐私**：原生接入六大主流大模型厂商及 Ollama 等本地/自定义 API，支持超时自动故障切换与按场景精细路由；所有 API Key 物理隔离于 `0600` 权限文件，永不落入数据库或笔记。
+- **本地优先，数据完全归你**：结构化状态存于本机 `SQLite (WAL + FTS5)`，知识笔记以标准 Markdown 存盘并原生兼容 **Obsidian Vault** 双向同步（零锁定）；亦支持一键 **Docker 云端自托管**。
+- **开箱即用的原生桌面体验**：基于 **Tauri v2** 构建，内置免 Python 环境的独立 Sidecar 守护进程；支持菜单栏常驻、`Option+Space` 全局闪念悬浮窗、`Option+Shift+A` 全局划词问 AI、`Option+Shift+S` 框选截屏问 AI、`Cmd+K` 全局命令面板、原生系统通知与**免卸载一键原地覆盖更新并自动重启**。
+- **语音优先与多端轻量掌控**：无需安装额外手机 App，扫码即可通过 **iOS / Android PWA**（含悬浮**按住说话**语音指挥）、**微信 ClawBot**（支持直接发**语音条**一次完成设提醒+查笔记，及 `/ask`、`/记住`、`/记忆`）与 **Bark** 随时操控本机工作台。
+- **模块化工作台与零明文隐私**：支持按角色场景预设（全能 / 职场效率 / 投资理财 / 亲子家庭 / 独立开发者）及逐项显隐模块，首页 6 大板块支持拖拽换位与独立显隐；所有大模型、MCP、搜索与语音 API Key 物理隔离于 `0600` 权限文件，永不落入数据库或笔记。
 
 ---
 
 ## 核心功能
 
-### 1. 今日驾驶舱、日常执行与 Obsidian 知识库
-- **今日驾驶舱（Today）**：一屏聚合今日重点待办、待分诊收件箱、AI 今日用量与月度预算、K12 待复习错题、到期人脉跟进、高优投研催化与活跃商业项目；内置晚间 3 分钟复盘，一键归档至 Obsidian `Daily/YYYY-MM-DD.md`。
-- **全局收件箱（Inbox）与待办提醒**：通过桌面 `Option+Space` 悬浮窗、iOS 快捷指令、微信 ClawBot 统一收件；支持 AI 自动摘要与一键流转至待办 / 剪藏 / 投研 / 商业 / 软件；支持 P0–P3 四象限与多通道强提醒（原生通知 + 应用内浮窗 + 微信 + Bark）。
-- **Obsidian 双向同步与网页剪藏**：`watchdog` 毫秒监听 + SHA-256 防环保护 + FTS5 全文检索；内置 **预览 / 分屏 / 源码** 三模式 Markdown 编辑器，支持网页 URL 一键剪藏正文与 AI 要点摘要。
-- **常用软件库与实用工具箱**：软件库内置敏感凭证正则拦截（仅存脱敏标识与密码库 URI）；工具箱内置天气、多语翻译、科学计算器、二维码生成等小组件，可自由钉选至侧栏。
+### 1. 今日驾驶舱、日常执行、定时自动化与知识笔记
+- **今日驾驶舱（Today）**：一屏聚合今日重点待办、待分诊收件箱、AI 今日用量与月度预算、K12 待复习错题、到期人脉跟进、高优投研催化（精简 Top 3 降噪展示）与活跃商业项目；**6 大核心板块支持拖拽换位与逐项显示/隐藏**；右上角提供紧凑图标入口（自定义板块 / 刷新数据 / 晚间 3 分钟复盘），一键归档至 `Daily/YYYY-MM-DD.md`。
+- **全局收件箱（Inbox）、待办与 AI 定时自动化**：通过桌面 `Option+Space` 悬浮窗（支持语音/截屏）、iOS 快捷指令、微信 ClawBot 统一收件；待办内置**可视化重复规则选择器**（每日/工作日/每周指定星期/每月几号/自定义间隔）；提醒引擎整合「单次/周期提醒」与「**自然语言 AI 定时自动化（Personal Routines）**」，内置零 Token 每日早间晨报，支持 Cron/自然语言创建、试跑预览、执行日志、多通道投递（桌面 / 微信 / Bark / 知识笔记 / 今日快报）与显式写入白名单边界。
+- **知识笔记（原生兼容 Obsidian 双向同步）**：支持**自定义多级目录、指定目录新建或批量导入本地文档（MD / TXT / PDF / Word / 代码）、文档与目录安全删除确认弹窗、默认折叠的可展开知识目录树**；内置 `watchdog` 监听 + SHA-256 防环同步 + FTS5 / 向量混合语义 RAG + **预览 / 分屏 / 源码** Markdown 编辑器与网页一键剪藏。
 
-### 2. 原生个人助理智能体、三层记忆、MCP 与多模型治理
+<img src="https://hyperman.space/assets/screenshot-notes.png" alt="知识笔记（多级目录与 Markdown 预览）" width="100%" />
+
+- **模块化工作台 & 常用软件 / 工具箱**：支持按场景预设一键显隐导航模块（底层数据零损）；软件库内置敏感凭证正则拦截；工具箱内置天气、多语翻译、科学计算器、二维码生成等小组件，可自由钉选至侧栏。
+
+### 2. 原生个人助理智能体、插件中心、联网阅读、个人技能与语音交互
 
 <img src="https://hyperman.space/assets/screenshot-chat.png" alt="AI 多模型对话与个人助理智能体" width="100%" />
 
-- **原生个人助理智能体（全站本地工具 + 写入二次确认）**：在 OpenAI / Anthropic / Gemini 三套原生协议上支持流式 Tool Calling，对话内可直接查/写待办、提醒、收件箱、Obsidian 笔记、投研持仓/观察池/交易计划/快讯、今日快报、常用软件、商业项目/人脉、成本账本、K12 错题并派发本地编码 Agent；**所有写入操作默认弹窗二次确认**，亦可按对话一键切换自动放行，并支持按工具单独启停。
-- **短期 / 中期 / 长期三层记忆中心**：长对话自动上下文压缩（短期）+ 对话压缩与每日定时自动沉淀情景摘要（中期）+ 个人画像/偏好/规则长期记忆（长期），支持 **Obsidian `Hyperman/Memory.md` 双向同步** 与 **FTS5 + Embedding 向量 RRF 混合语义检索**。
-- **标准 MCP Client 与多模态贴图对话**：内置轻量 MCP Client（支持 `stdio` 本地进程与 `Streamable HTTP` 远程服务，凭据隔离存于 `0600` 文件）；主对话支持上传或直接粘贴截图（最多 4 张），三协议原生多模态识图。
-- **六大厂商 + 自动故障切换（Failover）**：预置 **DeepSeek、智谱 GLM、通义千问 (Qwen)、OpenAI、Google Gemini、Anthropic Claude** 与无限自定义/Ollama 端点；支持同会话热切模型、角色 Bot、不支持工具模型自动无工具降级及 Token/月度预算监控。
+- **原生个人助理智能体（全站本地工具 + 盾牌写入二次确认）**：在 OpenAI / Anthropic / Gemini 三套原生协议上支持流式 Tool Calling，对话内可直接查/写待办、提醒、收件箱、知识笔记、技能、MCP、投研持仓/观察池/交易计划/快讯、今日快报、常用软件、商业项目/人脉、成本账本、K12 错题并派发本地编码 Agent；**一体式圆角对话框**左下角集成图片/文档/截屏与**盾牌写入二次确认开关**（默认弹窗确认，可按会话一键放行），右下角集成语音与发送；支持**自由上滑脱离与一键回最新、悬浮提问锚点快跳、切页后台保活不丢流、消息复制与重新编辑**。
+- **全新「插件中心」（五大 AI 扩展一站式治理）**：位于 AI 对话正下方，统一汇聚 **MCP 工具、个人技能、三层记忆、联网搜索、语音转写** 五大二级视图，支持列表模糊搜索、逐项启停/删除与独立密钥配置；对话内工具/技能抽屉同步保持轻量与模糊检索。
 
-### 3. 本机四大开发 Agent 指挥台
+<img src="https://hyperman.space/assets/screenshot-plugins.png" alt="插件中心（MCP / 个人技能 / 三层记忆 / 联网搜索 / 语音转写）" width="100%" />
 
-<img src="https://hyperman.space/assets/screenshot-agents.png" alt="开发 Agent 指挥台" width="100%" />
+- **开箱联网搜索 & 网页深度阅读**：零配置开箱可用（内置 **Bing CN 国内直连**、Bing RSS 与 DuckDuckGo 免 Key 兜底 + 可选 **百度千帆 AI 搜索 / 博查 Bocha / 智谱 Web Search / Tavily / Brave / 自建 SearXNG** 增强，凭据隔离存于 `0600` 文件），内置逐跳 SSRF 防护、系统代理自动适配、空结果熔断与来源编号溯源。
+- **本地文档附件、知识库 RAG 与对话一键转技能**：对话框支持上传/拖入本地 PDF / Word / Markdown / CSV / 代码文档（当轮原文注入、数据库仅存轻量摘要，支持一键存笔记）；顶栏一键开启「知识库」混合语义 RAG 引用；个人技能库支持 `/` 快捷指令补全、Obsidian `Hyperman/Skills/` 同步、定时自动化复用，以及**对话顶栏一键「转为技能」自动提炼沉淀**。
+- **语音优先输入 & 桌面全局划词 / 截屏问答**：统一 STT 引擎支持 Whisper 兼容接口与本机 CLI 兜底（凭据独立 `0600` 隔离），覆盖桌面/手机对话麦克风、快捷记录、手机 PWA **按住说话**与**微信语音条指挥**；桌面端支持 `Option+Shift+A` 原生 `CGEvent` 全局划词问 AI 与 `Option+Shift+S` 框选截屏问 AI。
+- **六大厂商治理 + AI 自动赋能独立路由**：预置 **DeepSeek、智谱 GLM、通义千问 (Qwen)、OpenAI、Google Gemini、Anthropic Claude** 与干净的自定义/Ollama 端点（支持保存前**测试连通性**）；独立「AI 自动赋能模块」页签与紧凑悬浮式 `AI增强` 标签，支持同会话热切模型、自动故障切换（Failover）、角色 Bot 与月度预算监控。
+
+### 3. AI 编程助手（本机四大编码 CLI 指挥台）
+
+<img src="https://hyperman.space/assets/screenshot-agents.png" alt="AI 编程助手" width="100%" />
 
 - **统一纳管四大编码 CLI**：一站式编排本机 **`Antigravity` (`agy`)**、**`Codex CLI` (`codex`)**、**`CodeBuddy CLI` (`codebuddy`)** 与 **`OpenCode CLI` (`opencode`)**，自动检测本机环境与版本并提供一键安装引导。
-- **安全审批网关与代码审阅**：高危指令自动拦截，支持在桌面端、iPhone PWA 或微信中一键 **Allow / Deny**；内置 Git Diff 审阅、一键 Commit 与任务总结导出至 Obsidian。
+- **安全审批网关与代码审阅**：高危指令自动拦截，支持在桌面端、iPhone PWA 或微信中一键 **Allow / Deny**；内置 Git Diff 审阅、一键 Commit 与任务总结导出至知识笔记。
 
-### 4. 多品类投资助手 & 股票 F10 深度档案
+### 4. 投资助手 & 股票 F10 深度档案
 
-<img src="https://hyperman.space/assets/screenshot-investing.png" alt="多品类投资助手" width="100%" />
+<img src="https://hyperman.space/assets/screenshot-investing.png" alt="投资助手" width="100%" />
 
 - **10 大标的品类覆盖**：支持 **A 股、ETF、公募基金、黄金、期货、加密货币（BTC/ETH/SOL）、港股、美股、指数、赛道** 实时行情监控与一键添加基准标的。
 - **股票 F10 深度档案弹窗**：并行拉取实时估值（PE-TTM / PB / 市值 / 换手率）、主营构成与毛利率可视化、多期股东人数与筹码集中度、近四季单季财务、概念题材、最新公告与**机构目标价预测区间**。
-- **三源 7×24 快讯降噪**：聚合 **财联社 + 东方财富 + 同花顺** 实时电报，结合自选池自动执行 AI 相关性打分与传导链分析，联动交易计划与复盘提醒。
+- **三源 7×24 快讯降噪与检索**：聚合 **财联社 + 东方财富 + 同花顺** 实时电报，结合自选池自动执行 AI 相关性打分与传导链分析，支持 **20 条/页翻页浏览与历史库多关键词模糊搜索**，联动交易计划与复盘提醒。
 
-### 5. K12 轻量学习辅导（小学 & 初中语数英）
+### 5. K12 学习助手（小学 & 初中语数英）
 
-<img src="https://hyperman.space/assets/screenshot-study.png" alt="K12 学习辅导" width="100%" />
+<img src="https://hyperman.space/assets/screenshot-study.png" alt="K12 学习助手" width="100%" />
 
 - **校内资料库与离线 Vision OCR**：固定学科目录自动同步 PDF / Word / 图片，支持零 Token 的**本地离线 Vision OCR** 与 AI 多模态视觉精解。
 - **针对性出题与 A4 PDF 打印**：结合校内同步资料与错题薄弱点生成结构化练习卷，原生导出高清中文 **A4 PDF（题目卷 / 家长答案解析卷）** 一键打印。
 - **双模式拍照讲题**：支持「孩子引导模式（苏格拉底启发不直接给答案）」与「家长速看模式」，支持手机拍照、文件上传与剪贴板截屏识题，一键归档错题本并设定间隔复习提醒。
 
-### 6. 商业孵化、多币种账本与移动伴侣端
-- **商业机会漏斗与人脉 CRM**：覆盖 Idea → Active 全周期项目追踪，联系人下次跟进自动联动日程提醒；多币种成本账本原生支持 **CNY / USD / HKD** 记账、汇率折算 ROI 与续费前 7 天提醒。
-- **iPhone PWA + 微信 ClawBot 随时掌控**：全面屏安全区适配、局域网/Tailscale 扫码永久登录；通过微信直接发文字/图片收件、查晨报、审批 Agent、转发老师群作业存档并手机出题。
+### 6. 商业助手、多币种账本与移动伴侣端
+- **商业助手（项目漏斗 & 人脉 CRM）**：覆盖 Idea → Active 全周期项目追踪，联系人下次跟进自动联动日程提醒；多币种成本账本原生支持 **CNY / USD / HKD** 记账、汇率折算 ROI 与续费前 7 天提醒。
+- **iPhone PWA + 微信 ClawBot 随时掌控**：全面屏安全区适配、局域网/Tailscale 扫码永久登录、手机端清爽底栏「更多」全功能入口与悬浮按住说话；通过微信直接发文字/语音条/图片收件、查晨报、审批 Agent、转发老师群作业存档并手机出题。
 
 <table>
   <tr>
@@ -245,6 +254,7 @@ Hyperman 坚持**本地优先 + 按需联网 + 优雅降级**，所有个人数�
 | 分类 | 供应商 / 数据源 | 说明 |
 | :--- | :--- | :--- |
 | **大模型 API（按需自填）** | DeepSeek / 智谱 GLM / 通义千问 / OpenAI / Google Gemini / Anthropic Claude / 自定义（如 Ollama） | API Key 仅存 `~/.hyperman/llm_secrets.json` (`0600`)；未配置时后台 AI 功能自动降级为本地启发式逻辑 |
+| **联网搜索与语音转写** | 百度千帆 AI 搜索 / 博查 Bocha / 智谱 Web Search / Tavily / Brave / SearXNG / Bing CN 免 Key 兜底；Whisper 兼容 API / 本地 CLI | 密钥独立隔离于 `search_secrets.json` / `speech_secrets.json` (`0600`)；无 Key 时联网搜索自动走免 Key 兜底 |
 | **金融行情与 F10** | 腾讯财经、新浪财经、东方财富（基金净值 / F10 深度档案 / 公告与研报）、OKX 公开行情 | 公开免鉴权，覆盖 A 股、港股、美股、ETF、基金、黄金、期货与主流加密资产 |
 | **7×24 财经快讯** | 财联社、东方财富快讯、同花顺快讯 | 仅命中自选池或手动剪藏时按需调用大模型做降噪与催化分析 |
 | **消息与推送** | 微信 ClawBot (腾讯 iLink)、Bark Push | 可选启用，支持扫码登录与自定义 Bark Server |
@@ -257,7 +267,7 @@ Hyperman 坚持**本地优先 + 按需联网 + 优雅降级**，所有个人数�
 ## 安全与隐私红线
 
 - **强制令牌鉴权**：首次启动自动生成高强度 `hm_...` 令牌写入 `~/.hyperman/auth.token`（权限 `0600`），所有 `/api/v1/*`（除 `/health`）与 WebSocket 连接强制鉴权。
-- **大模型密钥物理隔离**：所有 API Key 独立保存于 `~/.hyperman/llm_secrets.json`（权限 `0600`），绝不写入 SQLite、Obsidian 笔记或日志，HTTP 接口仅返回脱敏掩码（如 `sk-a****1234`）。
+- **密钥物理隔离**：所有大模型 API Key（`llm_secrets.json`）、MCP 凭据（`mcp_secrets.json`）、联网搜索 Key（`search_secrets.json`）与语音转写 Key（`speech_secrets.json`）均独立保存于 `~/.hyperman/` 下 `0600` 权限文件，绝不写入 SQLite、知识笔记或日志，HTTP 接口仅返回脱敏掩码（如 `sk-a****1234`）。
 - **明文凭证正则拦截**：`services/daemon/app/core/sanitizer.py` 对收件箱、软件库、Agent 会话与笔记写入执行敏感特征拦截，杜绝密码与私钥误落盘。
 - **默认零公网暴露**：默认仅限本机、局域网 Wi-Fi 或 Tailscale 私有加密内网访问；匿名装机统计仅上报不可逆单向硬件哈希，且可在设置中随时一键关闭。
 

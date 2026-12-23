@@ -848,3 +848,35 @@ def test_costs_multicurrency_chat_bots_and_feature_routing(
     assert res_pinned is not None
     assert res_pinned[1]["model"] == "claude-opus-5-5"
     assert seen_models == ["claude-opus-5-5"]
+
+
+def test_llm_stateless_connection_test_endpoint(client, monkeypatch: pytest.MonkeyPatch):
+    tc, _, _ = client
+    headers = {"Authorization": "Bearer hm_phase4_token_123456"}
+
+    from app.core import llm_client
+
+    async def fake_stream(**kwargs):
+        assert kwargs["base_url"] == "https://api.custom-gateway.test/v1"
+        assert kwargs["model"] == "my-custom-model"
+        assert kwargs["api_key"] == "sk-custom-test-123"
+        yield ("delta", "OK")
+
+    monkeypatch.setattr(llm_client, "stream_llm_chat", fake_stream)
+
+    resp = tc.post(
+        "/api/v1/llm/test-connection",
+        headers=headers,
+        json={
+            "protocol": "openai_compatible",
+            "base_url": "https://api.custom-gateway.test/v1/",
+            "api_key": "sk-custom-test-123",
+            "model": "my-custom-model",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["provider_id"] == "draft"
+    assert body["model"] == "my-custom-model"
+    assert body["reply_preview"] == "OK"

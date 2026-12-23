@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  ArrowLeft,
   BookOpen,
   Brain,
   Clock,
@@ -248,6 +249,15 @@ export function MemoryDrawer({ open, onClose, refreshSignal }: Props) {
     }
   };
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
@@ -257,18 +267,31 @@ export function MemoryDrawer({ open, onClose, refreshSignal }: Props) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        style={{
+          paddingTop: "env(safe-area-inset-top, 0px)",
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
+        }}
         className="flex h-full w-full max-w-lg flex-col border-l border-slate-800 bg-slate-950 text-xs text-slate-200 shadow-2xl"
       >
-        <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-400">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-3 py-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-medium text-slate-200 active:scale-95 md:hidden"
+              aria-label={tx("返回", "Back")}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>{tx("返回", "Back")}</span>
+            </button>
+            <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-400 sm:flex">
               <Brain className="h-4 w-4" />
             </span>
-            <div>
-              <div className="text-sm font-semibold text-slate-100">
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold text-slate-100">
                 {tx("三层个人记忆中心", "Personal Memory Center")}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="truncate text-[11px] text-slate-400">
                 {tx(
                   "长期画像偏好 · 中期情景摘要 · 混合语义检索",
                   "Long-term Profile · Episodic Summaries · Hybrid Retrieval"
@@ -276,7 +299,7 @@ export function MemoryDrawer({ open, onClose, refreshSignal }: Props) {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               disabled={syncing}
@@ -285,12 +308,15 @@ export function MemoryDrawer({ open, onClose, refreshSignal }: Props) {
               title={tx("导出同步至 Obsidian Hyperman/Memory.md", "Sync to Obsidian Memory.md")}
             >
               <BookOpen className="h-3.5 w-3.5" />
-              {syncing ? tx("同步中...", "Syncing...") : tx("同步 Obsidian", "Sync Obsidian")}
+              <span className="hidden sm:inline">
+                {syncing ? tx("同步中...", "Syncing...") : tx("同步 Obsidian", "Sync Obsidian")}
+              </span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+              aria-label={tx("关闭", "Close")}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-100"
             >
               <X className="h-4 w-4" />
             </button>

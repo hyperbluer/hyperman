@@ -628,6 +628,21 @@ def import_memories_from_obsidian_markdown(db: Session, raw_markdown: str) -> di
     return {"created": created_count, "updated": updated_count}
 
 
+def _matches_local_date(iso_str: str | None, day: str) -> bool:
+    raw = (iso_str or "").strip()
+    if not raw:
+        return False
+    if raw.startswith(day):
+        return True
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            return dt.astimezone().strftime("%Y-%m-%d") == day
+    except ValueError:
+        pass
+    return False
+
+
 def generate_daily_episode_summary(
     db: Session, target_date: str | None = None
 ) -> MemoryEpisode | None:
@@ -639,12 +654,12 @@ def generate_daily_episode_summary(
         .order_by(Todo.completed_at.desc())
         .limit(20)
     ).all()
-    today_done = [t for t in done_todos if (t.completed_at or "").startswith(day)]
+    today_done = [t for t in done_todos if _matches_local_date(t.completed_at, day)]
 
     recent_convs = db.scalars(
         select(ChatConversation).order_by(ChatConversation.updated_at.desc()).limit(15)
     ).all()
-    today_convs = [c for c in recent_convs if (c.updated_at or "").startswith(day)]
+    today_convs = [c for c in recent_convs if _matches_local_date(c.updated_at, day)]
 
     if not today_done and not today_convs:
         return None

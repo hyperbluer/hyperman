@@ -28,11 +28,10 @@ from sqlalchemy import select
 from app.api.ws import event_hub
 from app.config import settings
 from app.core.agent_hub import _detect_system_proxy, agent_hub
-from app.core.agent_tools import TOOL_BY_NAME, execute_personal_tool, get_llm_tool_schemas
 from app.core.ai_router import triage_inbox_item
 from app.core.ids import new_ulid, utc_now_iso
-from app.core.llm_client import resolve_default_llm_config, stream_llm_chat
-from app.core.memory_engine import build_core_memory_prompt, create_memory, list_memories
+from app.core.llm_client import stream_llm_chat
+from app.core.memory_engine import create_memory, list_memories
 from app.core.sanitizer import SensitiveContentError, assert_no_secrets
 from app.core.study_engine import (
     SUPPORTED_EXTS,
@@ -735,6 +734,47 @@ class WeChatClawBotClient:
                     )
         return found
 
+    def _extract_voice_items(self, msg: dict[str, Any]) -> list[dict[str, Any]]:
+        """Extract voice note items (iLink type=3 or voice_item/audio_item)."""
+        found: list[dict[str, Any]] = []
+        for item in msg.get("item_list") or []:
+            itype = item.get("type")
+            vobj = item.get("voice_item") or item.get("audio_item") or item.get("voice")
+            if itype != 3 and not isinstance(vobj, dict):
+                continue
+            vdict = vobj if isinstance(vobj, dict) else {}
+            media = vdict.get("media") if isinstance(vdict.get("media"), dict) else {}
+            transcript = str(
+                vdict.get("text")
+                or vdict.get("asr_text")
+                or vdict.get("transcript")
+                or item.get("text")
+                or ""
+            ).strip()
+            enc_param = str(
+                media.get("encrypt_query_param")
+                or media.get("encrypted_query_param")
+                or vdict.get("encrypt_query_param")
+                or ""
+            ).strip()
+            full_url = str(media.get("full_url") or vdict.get("url") or "").strip()
+            aes_key = str(
+                media.get("aes_key") or vdict.get("aeskey") or item.get("aeskey") or ""
+            ).strip()
+            fmt = str(vdict.get("format") or vdict.get("codec") or "silk").strip().lower()
+            file_name = str(vdict.get("file_name") or f"wechat_voice.{fmt}").strip()
+            if transcript or full_url or enc_param:
+                found.append(
+                    {
+                        "transcript": transcript,
+                        "file_name": file_name,
+                        "full_url": full_url,
+                        "encrypt_query_param": enc_param,
+                        "aes_key": aes_key,
+                    }
+                )
+        return found
+
     async def _download_and_decrypt_media(self, media_item: dict[str, Any]) -> bytes:
         full_url = str(media_item.get("full_url") or "").strip()
         enc_param = str(media_item.get("encrypt_query_param") or "").strip()
@@ -949,7 +989,14 @@ class WeChatClawBotClient:
         await event_hub.broadcast("wechat.status_changed", self.get_public_status())
 
         text = self._extract_text(msg)
+        voice_items = self._extract_voice_items(msg)
         media_items = self._extract_media_items(msg)
+
+        if voice_items:
+            voice_reply = await self._handle_inbound_voice(voice_items, user_id=from_user)
+            if voice_reply:
+                await self.send_text(voice_reply, to_user_id=from_user, context_token=ctx_token)
+            return
 
         if media_items:
             media_reply = await self._handle_inbound_media(
@@ -1529,91 +1576,102 @@ class WeChatClawBotClient:
         )
 
     async def _handle_personal_agent_ask(self, question: str) -> str:
-        """Run a concise Personal Assistant Agent turn (read tools + memory) for WeChat."""
-        factory = get_session_factory()
-        with factory() as db:
-            cfg = resolve_default_llm_config(db)
-            core_mem = build_core_memory_prompt(db)
-        if cfg is None:
-            return "⚠️ 尚未配置默认大模型 API，请先在 Hyperman「大模型配置」中启用。"
+        """Run a concise Personal Assistant Agent turn (read tools + web + memory) for WeChat."""
+        from app.core.agent_runner import run_headless_personal_agent
 
-        now_local = datetime.now().astimezone()
-        weekdays = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
-        now_label = f"{now_local.strftime('%Y-%m-%d %H:%M')}（{weekdays[now_local.weekday()]}）"
-        sys_prompt = (
-            f"[当前本地时间] {now_label}。\n"
-            "你是 Hyperman 微信端个人助理智能体。请简洁直接地回答问题（适合手机阅读）。"
-            "可调用只读工具查询待办、提醒、收件箱、Obsidian 笔记、投研、错题本、长期与情景记忆。"
+        res = await run_headless_personal_agent(
+            question,
+            system_preamble=(
+                "你是 Hyperman 微信端个人助理智能体。请简洁直接地回答问题（适合手机阅读）。"
+                "可调用只读工具查询待办、提醒、收件箱、Obsidian 笔记、投研、错题本与三层记忆，"
+                "也可调用联网搜索（web_search）与网页阅读（read_web_pages）获取公开信息并注明来源。"
+            ),
+            feature="wechat_ask",
+            source_title=f"WeChat /ask: {question[:40]}",
+            allow_write_tools=False,
+            max_steps=4,
+            include_mcp=True,
+            temperature=0.4,
+            stream_fn=stream_llm_chat,
         )
-        if core_mem:
-            sys_prompt = f"{sys_prompt}\n\n{core_mem}"
-
-        read_tools = [
-            s
-            for s in get_llm_tool_schemas()
-            if (TOOL_BY_NAME.get(s["name"]) and TOOL_BY_NAME[s["name"]].mode == "read")
-        ]
-        messages: list[dict[str, Any]] = [{"role": "user", "content": question}]
-        final_chunks: list[str] = []
-
-        try:
-            for _step in range(3):
-                step_text: list[str] = []
-                step_calls: list[dict[str, Any]] = []
-                async for kind, val in stream_llm_chat(
-                    protocol=cfg["protocol"],
-                    base_url=cfg["base_url"],
-                    api_key=cfg["api_key"],
-                    model=cfg["model"],
-                    messages=messages,
-                    system_prompt=sys_prompt,
-                    temperature=0.4,
-                    extra=cfg.get("extra"),
-                    tools=read_tools,
-                ):
-                    if kind == "delta":
-                        step_text.append(str(val))
-                    elif kind == "tool_call" and isinstance(val, dict):
-                        step_calls.append(val)
-
-                if step_text:
-                    final_chunks.append("".join(step_text))
-                if not step_calls:
-                    break
-
-                messages.append(
-                    {
-                        "role": "assistant",
-                        "content": "".join(step_text),
-                        "tool_calls": step_calls,
-                    }
-                )
-                for tc in step_calls:
-                    tc_id = str(tc.get("id") or new_ulid("tc"))
-                    tc_name = str(tc.get("name") or "")
-                    tc_args = tc.get("arguments") if isinstance(tc.get("arguments"), dict) else {}
-                    spec = TOOL_BY_NAME.get(tc_name)
-                    if spec and spec.mode == "write":
-                        res: dict[str, Any] = {
-                            "ok": False,
-                            "message": "微信端快捷问答暂不自动执行写入，请发 /todo 或 /记住。",
-                        }
-                    else:
-                        with factory() as tool_db:
-                            res, _evts = execute_personal_tool(tool_db, tc_name, tc_args)
-                    messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": tc_id,
-                            "name": tc_name,
-                            "content": json.dumps(res, ensure_ascii=False)[:4000],
-                        }
-                    )
-        except Exception as exc:
-            return f"⚠️ 助理响应异常：{str(exc)[:180]}"
-
-        answer = "\n".join(c.strip() for c in final_chunks if c.strip()).strip()
+        if not res.ok:
+            if res.error and "尚未配置" in res.error:
+                return f"⚠️ {res.error}"
+            return f"⚠️ 助理响应异常：{(res.error or '未知错误')[:180]}"
+        answer = res.output_text.strip()
         return f"🤖 {answer}" if answer else "🤖 暂时没有生成回复，请稍后重试。"
+
+    async def _handle_inbound_voice(
+        self,
+        voice_items: list[dict[str, Any]],
+        *,
+        user_id: str,
+    ) -> str:
+        """Transcribe inbound WeChat voice note and dispatch to Personal Assistant Agent."""
+        from app.core.speech import transcribe_audio_bytes
+
+        transcript = ""
+        for v_item in voice_items:
+            if v_item.get("transcript"):
+                transcript = str(v_item["transcript"]).strip()
+                break
+            try:
+                raw_audio = await self._download_and_decrypt_media(v_item)
+            except Exception as exc:
+                return f"⚠️ 语音下载失败：{str(exc)[:180]}"
+            factory = get_session_factory()
+            with factory() as db:
+                stt = await transcribe_audio_bytes(
+                    db,
+                    raw_audio,
+                    filename=str(v_item.get("file_name") or "wechat_voice.silk"),
+                )
+            if not stt.get("ok"):
+                return f"⚠️ 语音转写失败：{stt.get('error') or '未知错误'}"
+            transcript = str(stt.get("text") or "").strip()
+            if transcript:
+                break
+
+        if not transcript:
+            return "🎙️ 未识别到清晰语音内容，请再说一次或直接发送文字。"
+
+        return await self.handle_voice_transcript(transcript, user_id=user_id)
+
+    async def handle_voice_transcript(self, transcript: str, *, user_id: str = "") -> str:
+        """Execute a transcribed WeChat voice command (read + safe personal capture/schedule)."""
+        cleaned = transcript.strip()
+        if not cleaned:
+            return "🎙️ 未识别到清晰语音内容。"
+        if cleaned.startswith("/"):
+            cmd_reply = await self.process_user_command(cleaned, user_id=user_id)
+            return f"🎙️ 「{cleaned}」\n\n{cmd_reply}"
+
+        from app.core.agent_runner import run_headless_personal_agent
+
+        res = await run_headless_personal_agent(
+            cleaned,
+            system_preamble=(
+                "你是 Hyperman 微信语音私人助理。用户发来了一条语音指令，可能同时包含多个意图"
+                "（例如记待办/设提醒/记一条长期记忆 + 查历史知识笔记/收件箱/投研数据/联网搜索）。\n"
+                "请一次性理解并调用所需工具完成全部任务：你可以直接调用所有只读/检索工具，"
+                "也可以直接调用 create_todo、create_reminder、add_inbox、"
+                "save_memory 完成记录与提醒。\n"
+                "回答请简洁清晰、适合手机阅读，并明确告知已创建的提醒/待办与查找到的资料。"
+            ),
+            feature="wechat_voice",
+            source_title=f"WeChat Voice: {cleaned[:40]}",
+            allow_write_tools=True,
+            allowed_write_tools=["create_todo", "create_reminder", "add_inbox", "save_memory"],
+            max_steps=5,
+            include_mcp=True,
+            temperature=0.35,
+            stream_fn=stream_llm_chat,
+        )
+        if not res.ok:
+            return f"🎙️ 「{cleaned}」\n\n⚠️ 助理执行异常：{(res.error or '未知错误')[:180]}"
+
+        answer = res.output_text.strip() or "已完成语音指令处理。"
+        return f"🎙️ 「{cleaned}」\n\n🤖 {answer}"
 
 
 wechat_clawbot = WeChatClawBotClient()

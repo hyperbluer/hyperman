@@ -1,6 +1,7 @@
 export type ModuleId =
   | "today"
   | "chat"
+  | "plugins"
   | "llm"
   | "study"
   | "inbox"
@@ -18,6 +19,7 @@ export type ModuleId =
 
 export type UiLocale = "zh-CN" | "en-US" | "zh-TW";
 export type UiTheme = "default" | "light" | "scifi" | "cozy";
+export type WorkspacePresetId = "all" | "work" | "invest" | "family" | "dev" | "custom";
 
 export interface HealthResponse {
   status: string;
@@ -145,8 +147,16 @@ export interface ObsidianTreeNode {
 export interface ObsidianTreeResponse {
   vault_configured: boolean;
   vault_path?: string;
+  managed_prefix?: string;
+  folders?: string[];
   total_docs: number;
   tree: ObsidianTreeNode[];
+}
+
+export interface ObsidianFolderResponse {
+  path: string;
+  rel_path: string;
+  created: boolean;
 }
 
 export interface ObsidianInitLocalResponse {
@@ -206,6 +216,8 @@ export interface SettingsPayload {
   telemetry_enabled?: boolean;
   ui_locale?: UiLocale;
   ui_theme?: UiTheme;
+  workspace_preset?: WorkspacePresetId;
+  hidden_modules?: ModuleId[];
 }
 
 export interface PairingInfo {
@@ -454,6 +466,13 @@ export interface InvestEvent {
   ai_impact_analysis: string | null;
   notified: boolean;
   created_at: string;
+}
+
+export interface InvestEventPage {
+  total: number;
+  page: number;
+  page_size: number;
+  items: InvestEvent[];
 }
 
 export interface InvestPlan {
@@ -1379,4 +1398,212 @@ export interface ToolboxTranslateResult {
   target_lang: string;
   engine: string;
   model: string | null;
+}
+
+// --- v0.3.0 Web Search & Reading ---
+export type WebSearchProviderId =
+  | "auto"
+  | "baidu"
+  | "bocha"
+  | "zhipu"
+  | "tavily"
+  | "brave"
+  | "searxng"
+  | "bing_cn"
+  | "bing_rss"
+  | "duckduckgo";
+
+export interface WebSearchProviderStatus {
+  id: string;
+  label: string;
+  description: string;
+  requires_key: boolean;
+  configured: boolean;
+  key_preview: string | null;
+}
+
+export interface WebSearchConfig {
+  provider: WebSearchProviderId;
+  searxng_url: string;
+  max_results: number;
+  fetch_timeout_s: number;
+  max_page_chars: number;
+  providers: WebSearchProviderStatus[];
+}
+
+export interface WebSearchSourceItem {
+  index?: number;
+  title: string;
+  url: string;
+  domain?: string;
+  snippet?: string;
+  published_at?: string | null;
+}
+
+export interface WebSearchTestResult {
+  ok: boolean;
+  query: string;
+  provider: string;
+  latency_ms: number;
+  count: number;
+  results: WebSearchSourceItem[];
+  sources: WebSearchSourceItem[];
+  error?: string;
+}
+
+// --- v0.3.0 Personal Routines / Scheduled AI Automations ---
+export type RoutineChannel = "desktop" | "wechat" | "bark" | "obsidian" | "brief";
+
+export interface AgentRoutine {
+  id: string;
+  kind?: "ai_agent" | "system_morning_brief";
+  name: string;
+  description: string | null;
+  prompt: string;
+  cron_expr: string;
+  timezone: string;
+  enabled: boolean;
+  allow_write_tools: boolean;
+  allowed_write_tools: string[];
+  channels: RoutineChannel[];
+  obsidian_subdir: string;
+  provider_id: string | null;
+  model: string | null;
+  max_steps: number;
+  last_run_at: string | null;
+  last_status: string | null;
+  last_summary: string | null;
+  next_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentRoutineRun {
+  id: string;
+  routine_id: string;
+  trigger_source: "schedule" | "manual" | "dry_run" | string;
+  status: "ok" | "error" | string;
+  output_text: string;
+  tool_calls: Array<{
+    name: string;
+    label?: string;
+    mode?: string;
+    arguments?: Record<string, unknown>;
+    status?: string;
+    duration_ms?: number;
+    sources?: WebSearchSourceItem[];
+  }>;
+  delivery_results: Record<string, { ok?: boolean; detail?: string; doc_id?: string }>;
+  provider_name: string | null;
+  model: string | null;
+  prompt_tokens: number;
+  completion_tokens: number;
+  duration_ms: number | null;
+  error_message: string | null;
+  created_at: string;
+}
+
+export interface RoutineParseResult {
+  name: string;
+  description: string;
+  prompt: string;
+  cron_expr: string;
+  timezone: string;
+  channels: RoutineChannel[];
+  obsidian_subdir: string;
+  allow_write_tools: boolean;
+  allowed_write_tools: string[];
+  parsed_by_llm: boolean;
+}
+
+export interface RoutineTemplateItem {
+  id: string;
+  name: string;
+  description: string;
+  prompt: string;
+  cron_expr: string;
+  channels: RoutineChannel[];
+  obsidian_subdir: string;
+  allow_write_tools: boolean;
+  allowed_write_tools: string[];
+}
+
+// --- v0.3.0 P1: Chat Docs, Knowledge RAG, Personal Skills, Speech STT, Global Quick Ask ---
+export interface ChatDocAttachment {
+  filename: string;
+  content: string;
+  char_count: number;
+  truncated?: boolean;
+  parser_engine?: string;
+}
+
+export interface ChatRagSource {
+  index: number;
+  doc_id: string;
+  title: string;
+  rel_path: string;
+  retrieval_mode?: string;
+}
+
+export interface PersonalSkill {
+  id: string;
+  slug: string;
+  name: string;
+  description: string | null;
+  category: string;
+  prompt_template: string;
+  recommended_tools: string[];
+  is_builtin: boolean;
+  enabled: boolean;
+  obsidian_note_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatToSkillDraft {
+  name: string;
+  slug: string;
+  description: string | null;
+  category: string;
+  prompt_template: string;
+  recommended_tools: string[];
+}
+
+export interface ChatToSkillResult {
+  saved: boolean;
+  generated_by_llm: boolean;
+  draft: ChatToSkillDraft;
+  skill: PersonalSkill | null;
+}
+
+export interface SpeechConfig {
+  mode: "auto" | "openai_whisper" | "local_whisper";
+  provider_id: string | null;
+  api_base: string;
+  model: string;
+  language: string;
+  has_api_key: boolean;
+  key_preview: string | null;
+  whisper_api_ready: boolean;
+  local_whisper_available: boolean;
+  local_whisper_engine: string | null;
+  ffmpeg_available: boolean;
+}
+
+export interface SpeechTranscribeResult {
+  ok: boolean;
+  text: string;
+  engine: string;
+  model?: string | null;
+  duration_ms: number;
+  error?: string | null;
+}
+
+export interface QuickAskEventPayload {
+  id: number;
+  mode: "selection" | "screenshot" | "voice";
+  text?: string | null;
+  image_base64?: string | null;
+  mime_type?: string | null;
+  hint?: string | null;
 }

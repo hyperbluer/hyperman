@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -194,17 +195,6 @@ class DaemonScheduler:
             coalesce=True,
             misfire_grace_time=3600,
         )
-        # Morning brief at 08:30 CST (00:30 UTC)
-        scheduler.add_job(
-            run_morning_brief_job,
-            trigger="cron",
-            hour=0,
-            minute=30,
-            id="morning_brief",
-            replace_existing=True,
-            coalesce=True,
-            misfire_grace_time=3600,
-        )
         # Evening episodic digest + Memory.md sync at 22:30 CST (14:30 UTC)
         scheduler.add_job(
             run_evening_memory_digest_job,
@@ -248,7 +238,70 @@ class DaemonScheduler:
         )
         scheduler.start()
         self._scheduler = scheduler
+        self.sync_routines()
         logger.info("DaemonScheduler started.")
+
+    def sync_routines(self) -> None:
+        if not self._scheduler or not self._scheduler.running:
+            return
+        from app.core.routine_engine import ensure_builtin_routines, list_all_routines
+
+        try:
+            factory = get_session_factory()
+            with factory() as db:
+                ensure_builtin_routines(db)
+                routines = list_all_routines(db)
+            active_ids: set[str] = set()
+            for routine in routines:
+                if routine.enabled:
+                    self.upsert_routine_job(routine)
+                    active_ids.add(f"routine:{routine.id}")
+                else:
+                    self.remove_routine_job(routine.id)
+            for job in list(self._scheduler.get_jobs()):
+                if job.id.startswith("routine:") and job.id not in active_ids:
+                    try:
+                        self._scheduler.remove_job(job.id)
+                    except Exception:
+                        pass
+        except Exception as exc:
+            logger.warning("Failed syncing scheduled routines: %s", exc)
+
+    def upsert_routine_job(self, routine: Any) -> None:
+        if not self._scheduler or not self._scheduler.running:
+            return
+        job_id = f"routine:{routine.id}"
+        if not routine.enabled:
+            self.remove_routine_job(routine.id)
+            return
+        from app.core.routine_engine import execute_routine, resolve_zoneinfo
+
+        _, tz_obj = resolve_zoneinfo(getattr(routine, "timezone", None))
+        try:
+            trigger = CronTrigger.from_crontab(routine.cron_expr, timezone=tz_obj)
+            self._scheduler.add_job(
+                execute_routine,
+                trigger=trigger,
+                kwargs={"routine_id": routine.id, "trigger_source": "schedule", "dry_run": False},
+                id=job_id,
+                replace_existing=True,
+                coalesce=True,
+                misfire_grace_time=1800,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Failed scheduling routine %s (%s): %s", routine.id, routine.cron_expr, exc
+            )
+
+    def remove_routine_job(self, routine_id: str) -> None:
+        if not self._scheduler:
+            return
+        job_id = f"routine:{routine_id}"
+        try:
+            if self._scheduler.get_job(job_id) is not None:
+                self._scheduler.remove_job(job_id)
+        except Exception:
+            pass
 
     def stop(self) -> None:
         if self._scheduler:

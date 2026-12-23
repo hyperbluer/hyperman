@@ -14,14 +14,16 @@ import {
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { ModuleId, SearchResponse } from "@/lib/types";
+import { isModuleVisible } from "@/lib/workspace";
 
 interface Props {
   open: boolean;
+  hiddenModules?: ModuleId[];
   onClose: () => void;
   onNavigate: (module: ModuleId, extra?: { docId?: string }) => void;
 }
 
-export function CommandPalette({ open, onClose, onNavigate }: Props) {
+export function CommandPalette({ open, hiddenModules = [], onClose, onNavigate }: Props) {
   const { tx } = useI18n();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResponse | null>(null);
@@ -91,23 +93,26 @@ export function CommandPalette({ open, onClose, onNavigate }: Props) {
               {(
                 [
                   ["today", tx("前往今日驾驶舱（晨报与复盘）", "Go to Today Cockpit (Brief & Review)")],
-                  ["chat", tx("前往 AI 多模型对话（支持切换大模型）", "Go to AI Multi-Model Chat")],
-                  ["llm", tx("前往大模型配置（DeepSeek / GLM / 千问 / ChatGPT / Gemini / Claude / 自定义）", "Go to LLM Models Configuration")],
-                  ["study", tx("前往 K12 学习辅导（校内资料库 / 针对性出题 / 错题本 / AI 讲题）", "Go to K12 Study Companion")],
                   ["inbox", tx("前往全局收件箱", "Go to Global Inbox")],
+                  ["obsidian", tx("前往知识笔记（本地 Markdown / 兼容 Obsidian）", "Go to Knowledge Notes (Local Markdown / Obsidian)")],
                   ["todos", tx("前往待办任务 (Todos)", "Go to Todos")],
+                  ["reminders", tx("前往提醒引擎与 AI 定时自动化", "Go to Reminders & AI Routines")],
+                  ["chat", tx("前往 AI 多模型对话（支持切换大模型）", "Go to AI Multi-Model Chat")],
+                  ["plugins", tx("前往插件中心（MCP / 技能 / 记忆 / 联网搜索 / 语音转写）", "Go to Plugins Hub (MCP / Skills / Memory / Search / STT)")],
+                  ["llm", tx("前往大模型配置（DeepSeek / GLM / 千问 / ChatGPT / Gemini / Claude / 自定义）", "Go to LLM Models Configuration")],
                   ["investing", tx("前往投资助手（自选/催化/交易计划）", "Go to Investing Assistant")],
                   ["business", tx("前往商业模块（漏斗/项目/人脉 CRM）", "Go to Business & CRM")],
-                  ["agents", tx("前往开发 Agent 指挥台（Antigravity / Codex / CodeBuddy）", "Go to Dev Agent Hub")],
+                  ["study", tx("前往 K12 学习助手（校内资料库 / 针对性出题 / 错题本 / AI 讲题）", "Go to K12 Study Assistant")],
+                  ["agents", tx("前往 AI 编程助手（Antigravity / Codex / CodeBuddy / OpenCode）", "Go to AI Coding Assistant (Antigravity / Codex / CodeBuddy / OpenCode)")],
                   ["software", tx("前往常用软件资产库（安装流/脱敏账号/续费）", "Go to Software Catalog")],
                   ["toolbox", tx("前往实用工具箱（天气/翻译/计算器/二维码/倒计时）", "Go to Toolbox (Weather, Translate, Calculator, QR)")],
                   ["costs", tx("前往轻量成本与订阅账本", "Go to Cost Ledger")],
-                  ["reminders", tx("前往提醒与推送测试", "Go to Reminders Engine")],
-                  ["obsidian", tx("前往 Obsidian 知识库", "Go to Obsidian Notes")],
-                  ["settings", tx("前往设置、皮肤、大模型与手机配对", "Go to Settings, Themes & LLM Config")],
+                  ["settings", tx("前往设置、皮肤、模块显隐与手机配对", "Go to Settings, Themes & Modules")],
                   ["about", tx("关于 Hyperman（简介、官网、版本与更新日志）", "About Hyperman (Intro, Website, Version & Changelog)")],
                 ] as const
-              ).map(([id, label]) => (
+              )
+                .filter(([id]) => isModuleVisible(id, hiddenModules))
+                .map(([id, label]) => (
                 <button
                   key={id}
                   type="button"
@@ -221,7 +226,7 @@ export function CommandPalette({ open, onClose, onNavigate }: Props) {
               {results.biz_projects.length > 0 && (
                 <div>
                   <p className="mb-1 flex items-center gap-1.5 px-2 text-[11px] font-medium text-emerald-400">
-                    <Briefcase className="h-3.5 w-3.5" /> {tx("商业项目", "Business Projects")} ({results.biz_projects.length})
+                    <Briefcase className="h-3.5 w-3.5" /> {tx("商业助手", "Business")} ({results.biz_projects.length})
                   </p>
                   {results.biz_projects.map((item) => (
                     <button
@@ -293,7 +298,7 @@ export function CommandPalette({ open, onClose, onNavigate }: Props) {
               {results.agent_sessions.length > 0 && (
                 <div>
                   <p className="mb-1 flex items-center gap-1.5 px-2 text-[11px] font-medium text-indigo-400">
-                    <Bot className="h-3.5 w-3.5" /> {tx("开发 Agent", "Dev Agents")} ({results.agent_sessions.length})
+                    <Bot className="h-3.5 w-3.5" /> {tx("AI 编程助手", "AI Coding")} ({results.agent_sessions.length})
                   </p>
                   {results.agent_sessions.map((item) => (
                     <button

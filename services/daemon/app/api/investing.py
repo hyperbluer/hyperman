@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -33,6 +33,7 @@ from app.schemas import (
     InvestAssetResponse,
     InvestAssetUpdate,
     InvestEventCreate,
+    InvestEventPageResponse,
     InvestEventResponse,
     InvestPlanCreate,
     InvestPlanResponse,
@@ -310,20 +311,74 @@ async def create_asset_obsidian_note(
 
 
 # --- Events & Catalysts ---
+def _build_event_filters(min_score: int, source: str | None, q: str | None) -> list[Any]:
+    conds: list[Any] = [InvestEvent.relevance_score >= min_score]
+    clean_source = (source or "").strip()
+    if clean_source and clean_source != "all":
+        conds.append(InvestEvent.source == clean_source)
+    clean_q = (q or "").strip()
+    if clean_q:
+        for token in [tok for tok in clean_q.split() if tok][:6]:
+            pattern = f"%{token}%"
+            conds.append(
+                or_(
+                    InvestEvent.title.ilike(pattern),
+                    InvestEvent.content.ilike(pattern),
+                    InvestEvent.ai_impact_analysis.ilike(pattern),
+                )
+            )
+    return conds
+
+
 @router.get("/events", response_model=list[InvestEventResponse])
 def list_events(
     min_score: int = Query(default=0, ge=0, le=100),
+    source: str | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=120),
+    offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
 ) -> list[InvestEventResponse]:
+    conds = _build_event_filters(min_score, source, q)
     stmt = (
         select(InvestEvent)
-        .where(InvestEvent.relevance_score >= min_score)
+        .where(*conds)
         .order_by(InvestEvent.published_at.desc(), InvestEvent.created_at.desc())
+        .offset(offset)
         .limit(limit)
     )
     rows = db.scalars(stmt).all()
     return [_event_to_response(r) for r in rows]
+
+
+@router.get("/events/paged", response_model=InvestEventPageResponse)
+def list_events_paged(
+    min_score: int = Query(default=0, ge=0, le=100),
+    source: str | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=120),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> InvestEventPageResponse:
+    conds = _build_event_filters(min_score, source, q)
+    total = int(
+        db.scalar(select(func.count()).select_from(InvestEvent).where(*conds)) or 0
+    )
+    offset = (page - 1) * page_size
+    stmt = (
+        select(InvestEvent)
+        .where(*conds)
+        .order_by(InvestEvent.published_at.desc(), InvestEvent.created_at.desc())
+        .offset(offset)
+        .limit(page_size)
+    )
+    rows = db.scalars(stmt).all()
+    return InvestEventPageResponse(
+        total=total,
+        page=page,
+        page_size=page_size,
+        items=[_event_to_response(r) for r in rows],
+    )
 
 
 @router.post("/events", response_model=InvestEventResponse, status_code=status.HTTP_201_CREATED)

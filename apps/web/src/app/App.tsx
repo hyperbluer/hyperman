@@ -5,7 +5,7 @@ import { ObsidianInstallBanner } from "@/components/ObsidianInstallBanner";
 import { isOnboardingCompleted, OnboardingTourModal } from "@/components/OnboardingTourModal";
 import { ThemeCornerBackdrops } from "@/components/ThemeCornerBackdrops";
 import { ThemeTransitionOverlay } from "@/components/ThemeTransitionOverlay";
-import { UpdateAvailableBanner } from "@/components/UpdateAvailableBanner";
+import { UpdatePopupCard } from "@/components/UpdatePopupCard";
 import { AboutView } from "@/features/about/AboutView";
 import { AgentsView } from "@/features/agents/AgentsView";
 import { BusinessView } from "@/features/business/BusinessView";
@@ -17,6 +17,7 @@ import { InboxView } from "@/features/inbox/InboxView";
 import { InvestingView } from "@/features/investing/InvestingView";
 import { LlmView } from "@/features/llm/LlmView";
 import { ObsidianView } from "@/features/obsidian/ObsidianView";
+import { PluginsView, type PluginTab } from "@/features/plugins/PluginsView";
 import { QuickCaptureWindow } from "@/features/quick-capture/QuickCaptureWindow";
 import { RemindersView } from "@/features/reminders/RemindersView";
 import { SettingsView } from "@/features/settings/SettingsView";
@@ -29,12 +30,26 @@ import {
   bootstrapAuthToken,
   invokeTauriCommand,
   isTauriRuntime,
+  listenTauriEvent,
   setStoredToken,
 } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import { useGlobalShortcuts } from "@/lib/shortcuts";
 import { useTheme } from "@/lib/theme";
-import type { HealthResponse, ModuleId, UpdateCheckResponse } from "@/lib/types";
+import type {
+  HealthResponse,
+  ModuleId,
+  QuickAskEventPayload,
+  UpdateCheckResponse,
+  WorkspacePresetId,
+} from "@/lib/types";
+import {
+  detectWorkspacePreset,
+  isModuleVisible,
+  loadCachedWorkspacePrefs,
+  sanitizeHiddenModules,
+  saveCachedWorkspacePrefs,
+} from "@/lib/workspace";
 import {
   dismissUpdateVersion,
   getDismissedUpdateVersion,
@@ -71,8 +86,11 @@ export function App() {
   const [hasToken, setHasToken] = useState(false);
   const [manualToken, setManualToken] = useState("");
   const [activeModule, setActiveModule] = useState<ModuleId>("today");
+  const [chatMounted, setChatMounted] = useState(false);
+  const [chatStreaming, setChatStreaming] = useState(false);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [selectedConvId, setSelectedConvId] = useState<string | null>(null);
+  const [selectedPluginTab, setSelectedPluginTab] = useState<PluginTab | undefined>(undefined);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
@@ -83,36 +101,78 @@ export function App() {
   const [agentBadge, setAgentBadge] = useState({ running: 0, waitingApproval: 0 });
   const [toasts, setToasts] = useState<Array<{ id: number; title: string; body: string }>>([]);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResponse | null>(null);
+  const [updatePopupOpen, setUpdatePopupOpen] = useState(false);
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(() =>
     getDismissedUpdateVersion()
   );
+  const [workspacePreset, setWorkspacePreset] = useState<WorkspacePresetId>(
+    () => loadCachedWorkspacePrefs().preset
+  );
+  const [hiddenModules, setHiddenModules] = useState<ModuleId[]>(
+    () => loadCachedWorkspacePrefs().hiddenModules
+  );
+  const [pendingQuickAsk, setPendingQuickAsk] = useState<QuickAskEventPayload | null>(null);
 
   const bumpRefresh = useCallback(() => {
     setRefreshSignal((n) => n + 1);
   }, []);
 
-  // Hydrate locale/theme from daemon settings if local browser hasn't explicitly chosen yet
+  const syncWorkspaceFromDaemon = useCallback(async () => {
+    try {
+      const cfg = await api.getSettings();
+      if (!window.localStorage.getItem("hyperman_locale") && cfg.ui_locale) {
+        setLocale(cfg.ui_locale, false);
+      }
+      if (!window.localStorage.getItem("hyperman_theme") && cfg.ui_theme) {
+        setTheme(cfg.ui_theme, false);
+      }
+      const nextHidden = sanitizeHiddenModules(cfg.hidden_modules);
+      const nextPreset = cfg.workspace_preset || detectWorkspacePreset(nextHidden);
+      setHiddenModules(nextHidden);
+      setWorkspacePreset(nextPreset);
+      saveCachedWorkspacePrefs(nextPreset, nextHidden);
+    } catch {
+      // ignore
+    }
+  }, [setLocale, setTheme]);
+
+  const handleUpdateWorkspace = useCallback(
+    async (preset: WorkspacePresetId, nextHiddenRaw: ModuleId[]) => {
+      const nextHidden = sanitizeHiddenModules(nextHiddenRaw);
+      setWorkspacePreset(preset);
+      setHiddenModules(nextHidden);
+      saveCachedWorkspacePrefs(preset, nextHidden);
+      try {
+        await api.patchUiPreferences({
+          workspace_preset: preset,
+          hidden_modules: nextHidden,
+        });
+      } catch {
+        // local preference already applied
+      }
+    },
+    []
+  );
+
+  // Keep ChatView alive once opened so active AI thinking/streaming survives menu switches
+  useEffect(() => {
+    if (activeModule === "chat" && !chatMounted) {
+      setChatMounted(true);
+    }
+  }, [activeModule, chatMounted]);
+
+  // Guard: if the active module gets hidden, fall back safely to Today Cockpit
+  useEffect(() => {
+    if (!isModuleVisible(activeModule, hiddenModules)) {
+      setActiveModule("today");
+    }
+  }, [activeModule, hiddenModules]);
+
+  // Hydrate locale/theme/workspace from daemon settings
   useEffect(() => {
     if (!ready || !hasToken) return;
-    let active = true;
-    void (async () => {
-      try {
-        const cfg = await api.getSettings();
-        if (!active) return;
-        if (!window.localStorage.getItem("hyperman_locale") && cfg.ui_locale) {
-          setLocale(cfg.ui_locale, false);
-        }
-        if (!window.localStorage.getItem("hyperman_theme") && cfg.ui_theme) {
-          setTheme(cfg.ui_theme, false);
-        }
-      } catch {
-        // ignore
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [ready, hasToken, setLocale, setTheme]);
+    void syncWorkspaceFromDaemon();
+  }, [ready, hasToken, syncWorkspaceFromDaemon]);
 
   useEffect(() => {
     if (!ready || !hasToken) return;
@@ -185,14 +245,20 @@ export function App() {
           evt.event.startsWith("llm.") ||
           evt.event.startsWith("chat.") ||
           evt.event.startsWith("memories.") ||
-          evt.event.startsWith("study.")
+          evt.event.startsWith("study.") ||
+          evt.event.startsWith("routines.") ||
+          evt.event.startsWith("skills.")
         ) {
+          bumpRefresh();
+        }
+        if (evt.event.startsWith("settings.")) {
+          void syncWorkspaceFromDaemon();
           bumpRefresh();
         }
       },
       setWsConnected
     );
-  }, [ready, hasToken, wsKey, bumpRefresh]);
+  }, [ready, hasToken, wsKey, bumpRefresh, syncWorkspaceFromDaemon]);
 
   useEffect(() => {
     if (!ready || !hasToken) return;
@@ -202,27 +268,27 @@ export function App() {
         const res = await api.checkUpdates(false);
         if (!active) return;
         setUpdateInfo(res);
-        if (res.has_update && res.latest_version && !hasNotifiedUpdateVersion(res.latest_version)) {
-          markNotifiedUpdateVersion(res.latest_version);
-          const title = tx(
-            `Hyperman 发现新版本 v${res.latest_version}`,
-            `Hyperman v${res.latest_version} available`
-          );
-          const summaryText = pickLocalizedText(res.summary, locale);
-          const body =
-            summaryText ||
-            tx(
-              `当前版本 v${res.current_version}，前往「关于」查看更新日志并下载。`,
-              `Current v${res.current_version}. Open About to view changelog & download.`
-            );
-          if (isTauriRuntime()) {
-            void invokeTauriCommand("send_native_notification", { title, body }).catch(() => {});
+        if (res.has_update && res.latest_version) {
+          if (getDismissedUpdateVersion() !== res.latest_version) {
+            setUpdatePopupOpen(true);
           }
-          const toastId = Date.now() + Math.random();
-          setToasts((prev) => [...prev.slice(-3), { id: toastId, title, body }]);
-          window.setTimeout(() => {
-            setToasts((prev) => prev.filter((x) => x.id !== toastId));
-          }, 9000);
+          if (!hasNotifiedUpdateVersion(res.latest_version)) {
+            markNotifiedUpdateVersion(res.latest_version);
+            const title = tx(
+              `Hyperman 发现新版本 v${res.latest_version}`,
+              `Hyperman v${res.latest_version} available`
+            );
+            const summaryText = pickLocalizedText(res.summary, locale);
+            const body =
+              summaryText ||
+              tx(
+                `当前版本 v${res.current_version}，点击右下角弹窗或左上角更新入口即可升级。`,
+                `Current v${res.current_version}. Click the update card to upgrade.`
+              );
+            if (isTauriRuntime()) {
+              void invokeTauriCommand("send_native_notification", { title, body }).catch(() => {});
+            }
+          }
         }
       } catch {
         // Silent when offline or unreachable
@@ -251,6 +317,37 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [ready, hasToken]);
 
+  // Listen for Tauri global shortcuts: Selection Q&A (Option+Shift+A) & Screenshot Q&A (Option+Shift+S)
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listenTauriEvent<Omit<QuickAskEventPayload, "id">>("hyperman://quick-ask", (p) => {
+      if (!active || !p) return;
+      setActiveModule("chat");
+      setPendingQuickAsk({
+        id: Date.now() + Math.random(),
+        mode: p.mode,
+        text: p.text ?? null,
+        image_base64: p.image_base64 ?? null,
+        mime_type: p.mime_type ?? "image/png",
+        hint: p.hint ?? null,
+      });
+    })
+      .then((fn) => {
+        if (active) {
+          unlisten = fn;
+        } else {
+          fn();
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
   useGlobalShortcuts({
     onCommandPalette: () => setPaletteOpen((prev) => !prev),
     onFocusToday: () => setActiveModule("today"),
@@ -267,7 +364,7 @@ export function App() {
 
   const handleNavigate = (
     module: ModuleId,
-    extra?: { docId?: string; conversationId?: string }
+    extra?: { docId?: string; conversationId?: string; pluginTab?: PluginTab }
   ) => {
     setActiveModule(module);
     if (extra?.docId) {
@@ -275,6 +372,9 @@ export function App() {
     }
     if (extra?.conversationId) {
       setSelectedConvId(extra.conversationId);
+    }
+    if (extra?.pluginTab) {
+      setSelectedPluginTab(extra.pluginTab);
     }
   };
 
@@ -331,21 +431,7 @@ export function App() {
 
   const content = (
     <>
-      {activeModule !== "about" && (
-        <UpdateAvailableBanner
-          updateInfo={updateInfo}
-          dismissed={Boolean(
-            updateInfo?.latest_version && dismissedUpdateVersion === updateInfo.latest_version
-          )}
-          onDismiss={() => {
-            if (!updateInfo?.latest_version) return;
-            dismissUpdateVersion(updateInfo.latest_version);
-            setDismissedUpdateVersion(updateInfo.latest_version);
-          }}
-          onOpenAbout={() => setActiveModule("about")}
-        />
-      )}
-      {activeModule !== "obsidian" && (
+      {activeModule !== "obsidian" && isModuleVisible("obsidian", hiddenModules) && (
         <ObsidianInstallBanner
           health={health}
           onConfigure={() => setActiveModule("settings")}
@@ -356,16 +442,29 @@ export function App() {
       {activeModule === "today" && (
         <DashboardView
           refreshSignal={refreshSignal}
+          hiddenModules={hiddenModules}
           onNavigate={handleNavigate}
           onSelectInspect={setInspector}
         />
       )}
-      {activeModule === "chat" && (
-        <ChatView
-          refreshSignal={refreshSignal}
-          initialConversationId={selectedConvId}
-          onNavigate={handleNavigate}
-        />
+      {chatMounted && (
+        <div
+          className={activeModule === "chat" ? "block" : "hidden"}
+          aria-hidden={activeModule !== "chat"}
+        >
+          <ChatView
+            isVisible={activeModule === "chat"}
+            onStreamingChange={setChatStreaming}
+            refreshSignal={refreshSignal}
+            initialConversationId={selectedConvId}
+            pendingQuickAsk={pendingQuickAsk}
+            onConsumeQuickAsk={() => setPendingQuickAsk(null)}
+            onNavigate={handleNavigate}
+          />
+        </div>
+      )}
+      {activeModule === "plugins" && (
+        <PluginsView refreshSignal={refreshSignal} initialTab={selectedPluginTab} />
       )}
       {activeModule === "llm" && (
         <LlmView refreshSignal={refreshSignal} onNavigate={handleNavigate} />
@@ -416,6 +515,9 @@ export function App() {
       {activeModule === "settings" && (
         <SettingsView
           health={health}
+          workspacePreset={workspacePreset}
+          hiddenModules={hiddenModules}
+          onUpdateWorkspace={handleUpdateWorkspace}
           onTokenChanged={() => {
             setWsKey((k) => k + 1);
             bumpRefresh();
@@ -436,25 +538,39 @@ export function App() {
       {isMobile ? (
         <MobileShell
           activeModule={activeModule}
+          hiddenModules={hiddenModules}
           onSelectModule={setActiveModule}
+          onVoiceAsk={(voiceText) => {
+            setActiveModule("chat");
+            setPendingQuickAsk({
+              id: Date.now() + Math.random(),
+              mode: "voice",
+              text: voiceText,
+            });
+          }}
           onOpenCommandPalette={() => setPaletteOpen(true)}
           onOpenOnboarding={() => setOnboardingOpen(true)}
           wsConnected={wsConnected}
+          chatStreaming={chatStreaming}
           waitingApprovals={agentBadge.waitingApproval}
           availableUpdateVersion={availableUpdateVersion}
+          onOpenUpdatePopup={() => setUpdatePopupOpen(true)}
         >
           {content}
         </MobileShell>
       ) : (
         <DesktopShell
           activeModule={activeModule}
+          hiddenModules={hiddenModules}
           onSelectModule={setActiveModule}
           onOpenCommandPalette={() => setPaletteOpen(true)}
           onOpenOnboarding={() => setOnboardingOpen(true)}
           wsConnected={wsConnected}
+          chatStreaming={chatStreaming}
           health={health}
           agentBadge={agentBadge}
           availableUpdateVersion={availableUpdateVersion}
+          onOpenUpdatePopup={() => setUpdatePopupOpen(true)}
           inspector={inspector}
           hideInspector={activeModule === "chat"}
         >
@@ -463,12 +579,17 @@ export function App() {
       )}
       <CommandPalette
         open={paletteOpen}
+        hiddenModules={hiddenModules}
         onClose={() => setPaletteOpen(false)}
         onNavigate={handleNavigate}
       />
       <OnboardingTourModal
         open={onboardingOpen}
         health={health}
+        workspacePreset={workspacePreset}
+        onSelectWorkspacePreset={(preset, nextHidden) => {
+          void handleUpdateWorkspace(preset, nextHidden);
+        }}
         onClose={() => setOnboardingOpen(false)}
         onNavigate={handleNavigate}
       />
@@ -496,6 +617,28 @@ export function App() {
           ))}
         </div>
       )}
+      <UpdatePopupCard
+        updateInfo={updateInfo}
+        open={
+          updatePopupOpen ||
+          Boolean(
+            updateInfo?.has_update &&
+              updateInfo.latest_version &&
+              dismissedUpdateVersion !== updateInfo.latest_version
+          )
+        }
+        onLater={() => {
+          setUpdatePopupOpen(false);
+          if (updateInfo?.latest_version) {
+            dismissUpdateVersion(updateInfo.latest_version);
+            setDismissedUpdateVersion(updateInfo.latest_version);
+          }
+        }}
+        onOpenAbout={() => {
+          setUpdatePopupOpen(false);
+          setActiveModule("about");
+        }}
+      />
     </>
   );
 }

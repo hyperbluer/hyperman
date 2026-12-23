@@ -1,6 +1,7 @@
 mod daemon_health;
 mod shortcuts;
 mod tray;
+mod updater;
 
 use daemon_health::{DesktopConfig, DesktopConnectionStatus, ServerTestResult, SidecarState};
 use tauri::{Manager, RunEvent, WindowEvent};
@@ -17,6 +18,28 @@ fn hide_quick_capture(app: tauri::AppHandle) -> Result<(), String> {
         win.hide().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[tauri::command]
+fn trigger_selection_ask(app: tauri::AppHandle) -> Result<(), String> {
+    shortcuts::trigger_selection_quick_ask(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn trigger_screenshot_ask(app: tauri::AppHandle) -> Result<(), String> {
+    shortcuts::trigger_screenshot_quick_ask(&app);
+    Ok(())
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    app: tauri::AppHandle,
+    url: String,
+    mirror_url: Option<String>,
+    version: String,
+) -> Result<String, String> {
+    updater::run_download_and_install_update(app, url, mirror_url, version).await
 }
 
 #[tauri::command]
@@ -180,6 +203,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             read_local_auth_token,
             hide_quick_capture,
+            trigger_selection_ask,
+            trigger_screenshot_ask,
+            download_and_install_update,
             check_daemon_health,
             ensure_local_daemon,
             get_desktop_connection_config,

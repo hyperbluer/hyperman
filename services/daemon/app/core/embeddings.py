@@ -262,10 +262,20 @@ def _load_entity_card(
         doc = db.get(ObsidianDoc, entity_id)
         if doc is None:
             return None
+        snippet = doc.rel_path
+        try:
+            row = db.execute(
+                text("SELECT body FROM obsidian_fts WHERE doc_id = :did LIMIT 1"),
+                {"did": doc.id},
+            ).fetchone()
+            if row and row[0]:
+                snippet = str(row[0]).strip().replace("\n", " ")[:320]
+        except Exception:
+            pass
         return (
             doc.title,
-            doc.rel_path,
-            {"rel_path": doc.rel_path, "doc_type": doc.doc_type},
+            snippet,
+            {"rel_path": doc.rel_path, "doc_type": doc.doc_type, "doc_id": doc.id},
         )
     return None
 
@@ -419,3 +429,31 @@ async def hybrid_search_knowledge(
         "used_vector": used_vector,
         "results": results,
     }
+
+
+async def reindex_obsidian_vectors(db: Session, *, limit: int = 200) -> int:
+    """Compute or refresh embeddings for indexed Knowledge Notes (ObsidianDoc)."""
+    cfg = get_embedding_config(db)
+    if not cfg.get("enabled") or not cfg.get("model"):
+        return 0
+    docs = db.scalars(
+        select(ObsidianDoc).order_by(ObsidianDoc.updated_at.desc()).limit(limit)
+    ).all()
+    indexed = 0
+    for doc in docs:
+        body_text = ""
+        try:
+            row = db.execute(
+                text("SELECT body FROM obsidian_fts WHERE doc_id = :did LIMIT 1"),
+                {"did": doc.id},
+            ).fetchone()
+            if row and row[0]:
+                body_text = str(row[0])
+        except Exception:
+            body_text = ""
+        combined = f"{doc.title}\n{body_text}".strip()[:4000]
+        if combined and await upsert_entity_vector(
+            db, entity_type="obsidian", entity_id=doc.id, text_content=combined
+        ):
+            indexed += 1
+    return indexed

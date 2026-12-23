@@ -35,15 +35,6 @@ PUSH_RULE_DEFINITIONS: list[dict[str, str]] = [
         "desc_en": "Fires scheduled reminders, due todos & K12 spaced-review alerts",
     },
     {
-        "id": "morning_brief",
-        "name_zh": "每日早间晨报推送",
-        "name_en": "Daily Morning Brief",
-        "cycle_zh": "每日 08:30 (CST)",
-        "cycle_en": "Daily 08:30 (CST)",
-        "desc_zh": "自动汇总今日重点待办、人脉跟进与高优投研催化并发送晨报通知",
-        "desc_en": "Daily summary of focus todos, CRM follow-ups & market catalysts",
-    },
-    {
         "id": "market_alerts",
         "name_zh": "投资快讯与异动推送",
         "name_en": "Market News & Alerts",
@@ -69,6 +60,20 @@ PUSH_RULE_DEFINITIONS: list[dict[str, str]] = [
         "cycle_en": "Real-time event",
         "desc_zh": "本机编码 Agent 命中高危操作等待审批时立即推送至桌面/手机/微信",
         "desc_en": "Instant alert when a local coding agent waits for Allow/Deny",
+    },
+    {
+        "id": "routines",
+        "name_zh": "每日早间晨报 & AI 定时自动化推送",
+        "name_en": "Morning Brief & Scheduled AI Routines",
+        "cycle_zh": "按各自动化任务自定义计划触发",
+        "cycle_en": "Per routine schedule",
+        "desc_zh": (
+            "包含内置每日早间晨报与自定义 AI 自动化任务，在「AI 定时自动化」页可改时间与通道"
+        ),
+        "desc_en": (
+            "Includes built-in Daily Morning Brief and custom AI routines "
+            "(configurable schedule & channels)"
+        ),
     },
 ]
 
@@ -299,6 +304,7 @@ async def dispatch_notification(
     deep_link: str | None = None,
     bark_url: str | None = None,
     category: str | None = None,
+    channels_override: list[str] | None = None,
 ) -> dict[str, Any]:
     if severity == "silent":
         return {
@@ -318,7 +324,18 @@ async def dispatch_notification(
         }
 
     ch = prefs["channels"]
-    if ch.get("desktop", True):
+    allowed_set = (
+        {str(c).strip().lower() for c in channels_override if str(c).strip()}
+        if channels_override is not None
+        else None
+    )
+
+    def _channel_enabled(name: str) -> bool:
+        if allowed_set is not None and name not in allowed_set:
+            return False
+        return bool(ch.get(name, True))
+
+    if _channel_enabled("desktop"):
         await event_hub.broadcast(
             "notification.dispatch",
             {
@@ -334,7 +351,7 @@ async def dispatch_notification(
         mac_ok, mac_detail = False, "desktop channel disabled"
         ws_result = {"ok": False, "detail": "desktop channel disabled"}
 
-    if ch.get("bark", True):
+    if _channel_enabled("bark"):
         bark_ok, bark_detail = await send_bark_notification(
             title,
             body,
@@ -345,7 +362,7 @@ async def dispatch_notification(
     else:
         bark_ok, bark_detail = False, "bark channel disabled"
 
-    if ch.get("wechat", True):
+    if _channel_enabled("wechat"):
         from app.core.wechat_clawbot import wechat_clawbot
 
         wx_ok, wx_detail = await wechat_clawbot.send_notification(

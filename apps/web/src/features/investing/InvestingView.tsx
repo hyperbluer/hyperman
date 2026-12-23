@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   BarChart3,
   BookOpen,
   Check,
+  ChevronLeft,
+  ChevronRight,
   ClipboardCheck,
   Flame,
   Loader2,
@@ -214,6 +216,13 @@ export function InvestingView({ refreshSignal, onNavigate, onSelectInspect }: Pr
   const [assets, setAssets] = useState<InvestAsset[]>([]);
   const [quotes, setQuotes] = useState<Record<string, QuoteItem>>({});
   const [events, setEvents] = useState<InvestEvent[]>([]);
+  const [eventsTotal, setEventsTotal] = useState(0);
+  const [eventsPage, setEventsPage] = useState(1);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventSearchInput, setEventSearchInput] = useState("");
+  const [eventSearchQuery, setEventSearchQuery] = useState("");
+  const EVENTS_PAGE_SIZE = 20;
+  const eventsTopRef = useRef<HTMLDivElement | null>(null);
   const [plans, setPlans] = useState<InvestPlan[]>([]);
   const [onlyHighRel, setOnlyHighRel] = useState(false);
   const [sourceFilter, setSourceFilter] = useState<string>("all");
@@ -270,27 +279,61 @@ export function InvestingView({ refreshSignal, onNavigate, onSelectInspect }: Pr
   const [ePlanNote, setEPlanNote] = useState("");
   const [ePlanStatus, setEPlanStatus] = useState<InvestPlan["status"]>("planned");
 
+  const loadEventsPage = useCallback(
+    async (page = eventsPage, q = eventSearchQuery) => {
+      setEventsLoading(true);
+      try {
+        const res = await api.listInvestEventsPaged({
+          min_score: onlyHighRel ? 75 : 0,
+          source: sourceFilter,
+          q,
+          page,
+          page_size: EVENTS_PAGE_SIZE,
+        });
+        setEvents(res.items);
+        setEventsTotal(res.total);
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : String(err));
+      } finally {
+        setEventsLoading(false);
+      }
+    },
+    [eventsPage, eventSearchQuery, onlyHighRel, sourceFilter]
+  );
+
   const loadAll = async () => {
     try {
-      const [a, e, p] = await Promise.all([
-        api.listInvestAssets(),
-        api.listInvestEvents(onlyHighRel ? 75 : 0),
-        api.listInvestPlans(),
-      ]);
+      const [a, p] = await Promise.all([api.listInvestAssets(), api.listInvestPlans()]);
       setAssets(a);
-      setEvents(e);
       setPlans(p);
       if (!planAssetId && a.length > 0) {
         setPlanAssetId(a[0].id);
       }
+      await loadEventsPage(eventsPage, eventSearchQuery);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err));
     }
   };
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const trimmed = eventSearchInput.trim();
+      if (trimmed !== eventSearchQuery) {
+        setEventsPage(1);
+        setEventSearchQuery(trimmed);
+      }
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [eventSearchInput, eventSearchQuery]);
+
+  useEffect(() => {
     void loadAll();
-  }, [refreshSignal, onlyHighRel]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshSignal]);
+
+  useEffect(() => {
+    void loadEventsPage(eventsPage, eventSearchQuery);
+  }, [loadEventsPage, eventsPage, eventSearchQuery]);
 
   useEffect(() => {
     if (assets.length === 0) return;
@@ -660,8 +703,13 @@ export function InvestingView({ refreshSignal, onNavigate, onSelectInspect }: Pr
     }
   };
 
-  const filteredEvents =
-    sourceFilter === "all" ? events : events.filter((e) => e.source === sourceFilter);
+  const eventsTotalPages = Math.max(1, Math.ceil(eventsTotal / EVENTS_PAGE_SIZE));
+
+  const goToEventsPage = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(eventsTotalPages, nextPage));
+    setEventsPage(clamped);
+    eventsTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   return (
     <div className="space-y-5">
@@ -1198,26 +1246,65 @@ export function InvestingView({ refreshSignal, onNavigate, onSelectInspect }: Pr
 
       {/* TAB 2: Catalyst Events */}
       {tab === "events" && (
-        <div className="space-y-4">
+        <div ref={eventsTopRef} className="space-y-4">
           <AiAssistHint
             scene="investing"
             refreshSignal={refreshSignal}
             onConfigure={() => onNavigate("llm")}
           />
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="flex items-center gap-2 text-xs text-slate-300">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative min-w-[200px] flex-1 sm:w-64 sm:flex-none">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
+                <input
+                  value={eventSearchInput}
+                  onChange={(e) => setEventSearchInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      setEventsPage(1);
+                      setEventSearchQuery(eventSearchInput.trim());
+                    }
+                  }}
+                  placeholder={tx(
+                    "模糊搜索已存电报关键词（标题/正文/分析）...",
+                    "Fuzzy search stored news (title / body / AI)..."
+                  )}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-7 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-indigo-500"
+                />
+                {eventSearchInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEventSearchInput("");
+                      setEventSearchQuery("");
+                      setEventsPage(1);
+                    }}
+                    className="absolute right-2 top-2 text-slate-500 hover:text-slate-200"
+                    aria-label={tx("清空搜索", "Clear search")}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+              <label className="flex items-center gap-1.5 text-xs text-slate-300">
                 <input
                   type="checkbox"
                   checked={onlyHighRel}
-                  onChange={(e) => setOnlyHighRel(e.target.checked)}
+                  onChange={(e) => {
+                    setOnlyHighRel(e.target.checked);
+                    setEventsPage(1);
+                  }}
                 />
                 {tx("仅看高优催化（≥75分）", "High relevance only (≥75)")}
               </label>
               <select
                 value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200"
+                onChange={(e) => {
+                  setSourceFilter(e.target.value);
+                  setEventsPage(1);
+                }}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200"
               >
                 <option value="all">{tx("全部快讯源", "All Sources")}</option>
                 <option value="cls_telegraph">{tx("财联社", "CLS")}</option>
@@ -1294,58 +1381,125 @@ export function InvestingView({ refreshSignal, onNavigate, onSelectInspect }: Pr
           </form>
 
           <div className="space-y-2.5">
-            {filteredEvents.map((evt) => (
-              <div
-                key={evt.id}
-                className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5"
-              >
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                      evt.sentiment === "bullish"
-                        ? "bg-rose-500/20 text-rose-300"
-                        : evt.sentiment === "bearish"
-                          ? "bg-emerald-500/20 text-emerald-300"
-                          : "bg-slate-800 text-slate-300"
-                    }`}
-                  >
-                    {evt.sentiment === "bullish"
-                      ? tx("利好", "Bullish")
-                      : evt.sentiment === "bearish"
-                        ? tx("利空", "Bearish")
-                        : tx("中性", "Neutral")}
-                  </span>
-                  <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
-                    {tx("相关性", "Relevance")} {evt.relevance_score}
-                  </span>
-                  <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-cyan-300">
-                    {SOURCE_LABELS[evt.source]
-                      ? tx(SOURCE_LABELS[evt.source].zh, SOURCE_LABELS[evt.source].en)
-                      : evt.source}
-                  </span>
-                  <span className="ml-auto text-[11px] text-slate-500">
-                    {new Date(evt.published_at).toLocaleString()}
-                  </span>
-                </div>
-                <div className="mt-1.5 text-sm font-medium text-slate-100">{evt.title}</div>
-                <p className="mt-1 text-xs leading-relaxed text-slate-400">{evt.content}</p>
-                {evt.ai_impact_analysis && (
-                  <div className="mt-2 rounded-lg border border-indigo-500/20 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-200">
-                    {tx("AI 传导分析：", "AI Impact Analysis: ")}
-                    {evt.ai_impact_analysis}
-                  </div>
-                )}
+            {eventsLoading && events.length === 0 ? (
+              <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900/50 py-10 text-xs text-slate-400">
+                <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+                {tx("正在加载催化电报流...", "Loading catalyst feed...")}
               </div>
-            ))}
-            {filteredEvents.length === 0 && (
+            ) : (
+              events.map((evt) => (
+                <div
+                  key={evt.id}
+                  className="rounded-xl border border-slate-800 bg-slate-900/60 p-3.5"
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                        evt.sentiment === "bullish"
+                          ? "bg-rose-500/20 text-rose-300"
+                          : evt.sentiment === "bearish"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "bg-slate-800 text-slate-300"
+                      }`}
+                    >
+                      {evt.sentiment === "bullish"
+                        ? tx("利好", "Bullish")
+                        : evt.sentiment === "bearish"
+                          ? tx("利空", "Bearish")
+                          : tx("中性", "Neutral")}
+                    </span>
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                      {tx("相关性", "Relevance")} {evt.relevance_score}
+                    </span>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-cyan-300">
+                      {SOURCE_LABELS[evt.source]
+                        ? tx(SOURCE_LABELS[evt.source].zh, SOURCE_LABELS[evt.source].en)
+                        : evt.source}
+                    </span>
+                    <span className="ml-auto text-[11px] text-slate-500">
+                      {new Date(evt.published_at).toLocaleString()}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 text-sm font-medium text-slate-100">{evt.title}</div>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-400">{evt.content}</p>
+                  {evt.ai_impact_analysis && (
+                    <div className="mt-2 rounded-lg border border-indigo-500/20 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-200">
+                      {tx("AI 传导分析：", "AI Impact Analysis: ")}
+                      {evt.ai_impact_analysis}
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+            {!eventsLoading && events.length === 0 && (
               <div className="rounded-xl border border-dashed border-slate-800 py-10 text-center text-sm text-slate-500">
-                {tx(
-                  "暂无符合条件的催化事件，点击右上角「拉取全部三源快讯」即可同步财联社/东财/同花顺",
-                  "No matching catalyst events yet. Click 'Sync All 3 Feeds' to fetch news."
-                )}
+                {eventSearchQuery
+                  ? tx(
+                      `未找到包含「${eventSearchQuery}」的历史电报`,
+                      `No stored events matching "${eventSearchQuery}"`
+                    )
+                  : tx(
+                      "暂无符合条件的催化事件，点击右上角「拉取全部三源快讯」即可同步财联社/东财/同花顺",
+                      "No matching catalyst events yet. Click 'Sync All 3 Feeds' to fetch news."
+                    )}
               </div>
             )}
           </div>
+
+          {eventsTotal > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 text-xs text-slate-400">
+              <span>
+                {tx(
+                  `共 ${eventsTotal} 条 · 第 ${eventsPage} / ${eventsTotalPages} 页（每页 ${EVENTS_PAGE_SIZE} 条）`,
+                  `${eventsTotal} total · Page ${eventsPage} / ${eventsTotalPages} (${EVENTS_PAGE_SIZE}/page)`
+                )}
+              </span>
+              {eventsTotalPages > 1 && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={eventsPage <= 1 || eventsLoading}
+                    onClick={() => goToEventsPage(eventsPage - 1)}
+                    className="inline-flex items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200 transition hover:border-indigo-500/50 disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    {tx("上一页", "Prev")}
+                  </button>
+                  {(() => {
+                    const pages: number[] = [];
+                    const start = Math.max(1, eventsPage - 2);
+                    const end = Math.min(eventsTotalPages, start + 4);
+                    const realStart = Math.max(1, end - 4);
+                    for (let p = realStart; p <= end; p += 1) pages.push(p);
+                    return pages.map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        disabled={eventsLoading}
+                        onClick={() => goToEventsPage(p)}
+                        className={`min-w-7 rounded-lg border px-2 py-1 font-mono text-[11px] transition ${
+                          p === eventsPage
+                            ? "border-indigo-500 bg-indigo-600 font-semibold text-white"
+                            : "border-slate-700 bg-slate-950 text-slate-300 hover:border-indigo-500/50"
+                        }`}
+                      >
+                        {p}
+                      </button>
+                    ));
+                  })()}
+                  <button
+                    type="button"
+                    disabled={eventsPage >= eventsTotalPages || eventsLoading}
+                    onClick={() => goToEventsPage(eventsPage + 1)}
+                    className="inline-flex items-center gap-0.5 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200 transition hover:border-indigo-500/50 disabled:opacity-40"
+                  >
+                    {tx("下一页", "Next")}
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

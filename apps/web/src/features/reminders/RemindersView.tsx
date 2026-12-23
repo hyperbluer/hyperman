@@ -9,9 +9,11 @@ import {
   Pencil,
   Plus,
   Radio,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
+import { RoutinesPanel } from "@/features/reminders/RoutinesPanel";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
 import type { PushConfigResponse, ReminderItem } from "@/lib/types";
@@ -32,6 +34,7 @@ function toLocalInputValue(iso: string | null): string {
 
 export function RemindersView({ refreshSignal }: Props) {
   const { tx } = useI18n();
+  const [activeTab, setActiveTab] = useState<"reminders" | "routines">("reminders");
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [pushConfig, setPushConfig] = useState<PushConfigResponse | null>(null);
   const [pushSaving, setPushSaving] = useState(false);
@@ -184,12 +187,12 @@ export function RemindersView({ refreshSignal }: Props) {
         <div>
           <h1 className="flex items-center gap-2 text-lg font-semibold text-slate-100">
             <Bell className="h-5 w-5 text-amber-400" />
-            {tx("提醒引擎（Reminders）", "Reminders Engine")}
+            {tx("提醒引擎与 AI 定时自动化", "Reminders & AI Automations")}
           </h1>
           <p className="text-xs text-slate-400">
             {tx(
-              "支持分钟 / 小时 / 天及精确日期时间；通过 Tauri 原生通知 + 应用内浮窗 + Bark 三重触达",
-              "Supports minutes/hours/days & exact timestamps via macOS native alerts, WeChat ClawBot & Bark"
+              "管理单次/周期提醒与自然语言定时 AI 任务；通过桌面通知、微信 ClawBot、Bark 与 Obsidian 多通道触达",
+              "Manage scheduled reminders & natural-language AI routines across Desktop, WeChat ClawBot, Bark & Obsidian"
             )}
           </p>
         </div>
@@ -202,6 +205,39 @@ export function RemindersView({ refreshSignal }: Props) {
           {tx("发送测试推送 (本机 + Bark)", "Send Test Push (Native + Bark)")}
         </button>
       </div>
+
+      {/* Dual-Tab Switcher: Reminders vs AI Routines */}
+      <div className="inline-flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-900/75 p-1">
+        <button
+          type="button"
+          onClick={() => setActiveTab("reminders")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            activeTab === "reminders"
+              ? "bg-indigo-600/25 text-indigo-200"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Bell className="h-3.5 w-3.5" />
+          {tx("单次 / 周期提醒", "Reminders")}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab("routines")}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+            activeTab === "routines"
+              ? "bg-indigo-600/25 text-indigo-200"
+              : "text-slate-400 hover:text-slate-200"
+          }`}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          {tx("AI 定时自动化", "AI Routines")}
+        </button>
+      </div>
+
+      {activeTab === "routines" ? (
+        <RoutinesPanel refreshSignal={refreshSignal} />
+      ) : (
+        <>
 
       {pushResult && (
         <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-200">
@@ -570,6 +606,8 @@ export function RemindersView({ refreshSignal }: Props) {
           })
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

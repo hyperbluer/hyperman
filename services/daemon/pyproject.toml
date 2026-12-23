@@ -1,6 +1,6 @@
 [project]
 name = "hyperman-daemon"
-version = "0.2.0"
+version = "0.3.0"
 description = "Hyperman 7x24 local-first Python FastAPI daemon"
 license = { text = "Apache-2.0" }
 requires-python = ">=3.12"

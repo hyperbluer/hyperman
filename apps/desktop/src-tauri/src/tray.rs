@@ -13,6 +13,16 @@ pub fn setup_tray(app: &mut App) -> tauri::Result<()> {
     #[cfg(not(target_os = "macos"))]
     let quick_label = "快速记录 (Ctrl+Alt+Space)";
     let quick_capture = MenuItem::with_id(app, "quick_capture", quick_label, true, None::<&str>)?;
+    #[cfg(target_os = "macos")]
+    let select_label = "划词问 AI (Option+Shift+A)";
+    #[cfg(not(target_os = "macos"))]
+    let select_label = "划词问 AI (Ctrl+Alt+A)";
+    let selection_ask = MenuItem::with_id(app, "selection_ask", select_label, true, None::<&str>)?;
+    #[cfg(target_os = "macos")]
+    let shot_label = "截屏问 AI (Option+Shift+S)";
+    #[cfg(not(target_os = "macos"))]
+    let shot_label = "截屏问 AI (Ctrl+Alt+S)";
+    let screenshot_ask = MenuItem::with_id(app, "screenshot_ask", shot_label, true, None::<&str>)?;
     let view_logs = MenuItem::with_id(app, "view_logs", "查看守护进程日志", true, None::<&str>)?;
     let run_backup = MenuItem::with_id(app, "run_backup", "立即执行数据备份", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
@@ -23,6 +33,8 @@ pub fn setup_tray(app: &mut App) -> tauri::Result<()> {
         &[
             &open_main,
             &quick_capture,
+            &selection_ask,
+            &screenshot_ask,
             &sep,
             &view_logs,
             &run_backup,
@@ -65,6 +77,8 @@ fn handle_tray_menu(app: &AppHandle, id: &str) {
     match id {
         "open_main" => show_main_window(app),
         "quick_capture" => shortcuts::toggle_quick_capture(app),
+        "selection_ask" => shortcuts::trigger_selection_quick_ask(app),
+        "screenshot_ask" => shortcuts::trigger_screenshot_quick_ask(app),
         "view_logs" => daemon_health::open_logs_folder(),
         "run_backup" => {
             tauri::async_runtime::spawn(async {

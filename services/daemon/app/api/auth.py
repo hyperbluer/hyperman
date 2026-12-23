@@ -52,6 +52,33 @@ from app.schemas import (
 
 router = APIRouter(prefix="/api/v1", tags=["system"])
 
+_LOCKED_MODULES = {"today", "chat", "plugins", "llm", "settings", "about"}
+_TOGGLEABLE_MODULES = {
+    "inbox",
+    "todos",
+    "reminders",
+    "study",
+    "agents",
+    "investing",
+    "business",
+    "software",
+    "toolbox",
+    "costs",
+    "obsidian",
+}
+_VALID_WORKSPACE_PRESETS = {"all", "work", "invest", "family", "dev", "custom"}
+
+
+def _sanitize_hidden_modules(raw: object) -> list[str]:
+    if not isinstance(raw, list):
+        return []
+    seen: list[str] = []
+    for item in raw:
+        mod = str(item or "").strip().lower()
+        if mod in _TOGGLEABLE_MODULES and mod not in _LOCKED_MODULES and mod not in seen:
+            seen.append(mod)
+    return seen
+
 
 def require_auth(
     authorization: str | None = Header(default=None),
@@ -93,6 +120,10 @@ def load_runtime_settings_from_db(db: Session) -> None:
         settings.ui_locale = str(kv["ui_locale"])
     if "ui_theme" in kv and kv["ui_theme"] in {"default", "light", "scifi", "cozy"}:
         settings.ui_theme = str(kv["ui_theme"])
+    if "workspace_preset" in kv and kv["workspace_preset"] in _VALID_WORKSPACE_PRESETS:
+        settings.workspace_preset = str(kv["workspace_preset"])
+    if "hidden_modules" in kv:
+        settings.hidden_modules = _sanitize_hidden_modules(kv["hidden_modules"])
 
 
 def _upsert_setting(db: Session, key: str, value: object) -> None:
@@ -148,6 +179,8 @@ def get_settings() -> SettingsPayload:
         telemetry_enabled=settings.telemetry_enabled,
         ui_locale=settings.ui_locale,  # type: ignore[arg-type]
         ui_theme=settings.ui_theme,  # type: ignore[arg-type]
+        workspace_preset=settings.workspace_preset,  # type: ignore[arg-type]
+        hidden_modules=list(settings.hidden_modules),
     )
 
 
@@ -177,6 +210,8 @@ def update_settings(
     settings.telemetry_enabled = payload.telemetry_enabled
     settings.ui_locale = payload.ui_locale
     settings.ui_theme = payload.ui_theme
+    settings.workspace_preset = payload.workspace_preset
+    settings.hidden_modules = _sanitize_hidden_modules(payload.hidden_modules)
 
     _upsert_setting(db, "obsidian_vault_path", settings.obsidian_vault_path)
     _upsert_setting(db, "obsidian_managed_prefix", settings.obsidian_managed_prefix)
@@ -186,6 +221,8 @@ def update_settings(
     _upsert_setting(db, "telemetry_enabled", settings.telemetry_enabled)
     _upsert_setting(db, "ui_locale", settings.ui_locale)
     _upsert_setting(db, "ui_theme", settings.ui_theme)
+    _upsert_setting(db, "workspace_preset", settings.workspace_preset)
+    _upsert_setting(db, "hidden_modules", settings.hidden_modules)
     db.commit()
 
     if (
@@ -204,7 +241,7 @@ def update_settings(
     response_model=SettingsPayload,
     dependencies=[Depends(require_auth)],
 )
-def patch_ui_preferences(
+async def patch_ui_preferences(
     payload: UiPreferencesPatch,
     db: Session = Depends(get_db),
 ) -> SettingsPayload:
@@ -214,7 +251,20 @@ def patch_ui_preferences(
     if payload.ui_theme is not None:
         settings.ui_theme = payload.ui_theme
         _upsert_setting(db, "ui_theme", settings.ui_theme)
+    if payload.workspace_preset is not None:
+        settings.workspace_preset = payload.workspace_preset
+        _upsert_setting(db, "workspace_preset", settings.workspace_preset)
+    if payload.hidden_modules is not None:
+        settings.hidden_modules = _sanitize_hidden_modules(payload.hidden_modules)
+        _upsert_setting(db, "hidden_modules", settings.hidden_modules)
     db.commit()
+    await event_hub.broadcast(
+        "settings.updated",
+        {
+            "workspace_preset": settings.workspace_preset,
+            "hidden_modules": list(settings.hidden_modules),
+        },
+    )
     return get_settings()
 
 

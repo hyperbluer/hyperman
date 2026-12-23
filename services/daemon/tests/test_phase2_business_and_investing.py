@@ -624,3 +624,58 @@ def test_investing_fuzzy_search_and_ai_core_thesis(client, monkeypatch: pytest.M
     assert th_fb.status_code == 200
     assert th_fb.json()["generated_by_llm"] is False
     assert "伦敦金现货" in th_fb.json()["core_thesis"]
+
+
+def test_investing_events_paged_and_fuzzy_search(client):
+    tc, _ = client
+    headers = {"Authorization": "Bearer hm_phase2_token_123456"}
+
+    # Insert 25 events (including targeted keywords & distinct sources)
+    for i in range(1, 26):
+        is_special = i in {3, 17, 24}
+        r = tc.post(
+            "/api/v1/investing/events",
+            headers=headers,
+            json={
+                "source": "cls_telegraph" if i % 2 == 0 else "manual",
+                "title": f"国产大型邮轮订单催化 #{i}" if is_special else f"宏观常规快讯 #{i}",
+                "content": (
+                    f"外高桥造船交付提速，第 {i} 条重点跟踪。"
+                    if is_special
+                    else f"市场流动性观察第 {i} 条。"
+                ),
+                "published_at": f"2026-12-23T08:{i:02d}:00+08:00",
+            },
+        )
+        assert r.status_code == 201, r.text
+
+    # Page 1 defaults to 20 items
+    p1 = tc.get("/api/v1/investing/events/paged?page=1&page_size=20", headers=headers)
+    assert p1.status_code == 200
+    body1 = p1.json()
+    assert body1["total"] == 25
+    assert body1["page"] == 1
+    assert body1["page_size"] == 20
+    assert len(body1["items"]) == 20
+
+    # Page 2 returns remaining 5 items
+    p2 = tc.get("/api/v1/investing/events/paged?page=2&page_size=20", headers=headers)
+    assert p2.status_code == 200
+    body2 = p2.json()
+    assert body2["total"] == 25
+    assert len(body2["items"]) == 5
+
+    # Fuzzy multi-keyword search matches title + body across stored events
+    s_res = tc.get("/api/v1/investing/events/paged?q=邮轮 外高桥", headers=headers)
+    assert s_res.status_code == 200
+    s_body = s_res.json()
+    assert s_body["total"] == 3
+    assert all("邮轮" in it["title"] for it in s_body["items"])
+
+    # Combine source filter + keyword search
+    s_cls = tc.get(
+        "/api/v1/investing/events/paged?q=邮轮&source=cls_telegraph", headers=headers
+    )
+    assert s_cls.status_code == 200
+    assert s_cls.json()["total"] == 1
+    assert "#24" in s_cls.json()["items"][0]["title"]

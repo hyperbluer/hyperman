@@ -2,8 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Cpu,
   Download,
   ExternalLink,
@@ -27,7 +25,6 @@ import { useI18n } from "@/lib/i18n";
 import type {
   LlmFailoverConfig,
   LlmFailoverStatus,
-  LlmFeatureRouteItem,
   LlmProtocol,
   LlmProvider,
   LlmTestResult,
@@ -161,13 +158,16 @@ function InteractiveModelPicker({
   const toggleModel = (model: string) => {
     if (selectedSet.has(model)) {
       const next = selectedModels.filter((x) => x !== model);
-      if (next.length === 0) return;
       onChangeSelected(next);
       if (defaultModel === model) {
-        onChangeDefault(next[0]);
+        onChangeDefault(next[0] ?? "");
       }
     } else {
-      onChangeSelected([...selectedModels, model]);
+      const next = [...selectedModels, model];
+      onChangeSelected(next);
+      if (!defaultModel.trim()) {
+        onChangeDefault(model);
+      }
     }
   };
 
@@ -200,14 +200,22 @@ function InteractiveModelPicker({
           </span>
           <select
             value={defaultModel}
-            onChange={(e) => pickAsDefault(e.target.value)}
+            onChange={(e) => {
+              if (e.target.value) pickAsDefault(e.target.value);
+            }}
             className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-100 outline-none focus:border-indigo-500"
           >
-            {allSelectableOptions.map((m) => (
-              <option key={m} value={m}>
-                {m}
+            {allSelectableOptions.length === 0 ? (
+              <option value="">
+                {tx("请拉取在线模型或下方手动添加模型 ID", "Fetch online models or add model ID below")}
               </option>
-            ))}
+            ) : (
+              allSelectableOptions.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))
+            )}
           </select>
         </label>
         <div className="flex items-end sm:col-span-5">
@@ -269,16 +277,14 @@ function InteractiveModelPicker({
                   {isDef && <Star className="h-2.5 w-2.5 fill-current text-indigo-300" />}
                   <span>{m}</span>
                 </button>
-                {selectedModels.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => toggleModel(m)}
-                    className="ml-0.5 text-slate-500 hover:text-rose-400"
-                    aria-label={`Remove ${m}`}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => toggleModel(m)}
+                  className="ml-0.5 text-slate-500 hover:text-rose-400"
+                  aria-label={`Remove ${m}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
               </span>
             );
           })}
@@ -456,7 +462,7 @@ export function LlmConfigPanel({ onChanged }: Props) {
     quota_monthly_usd: string;
   } | null>(null);
 
-  // Create custom provider form
+  // Create custom provider form (clean defaults — no preset models)
   const [customForm, setCustomForm] = useState<{
     name: string;
     vendor: LlmVendor;
@@ -471,16 +477,18 @@ export function LlmConfigPanel({ onChanged }: Props) {
     name: "",
     vendor: "custom",
     protocol: "openai_compatible",
-    base_url: "http://127.0.0.1:11434/v1",
+    base_url: "",
     api_key: "",
-    default_model: "qwen3:14b",
-    models: ["qwen3:14b", "deepseek-r1:14b"],
+    default_model: "",
+    models: [],
     is_enabled: true,
     is_default: false,
   });
   const [customRemoteModels, setCustomRemoteModels] = useState<string[]>([]);
   const [customFetching, setCustomFetching] = useState(false);
   const [customFetchError, setCustomFetchError] = useState<string | null>(null);
+  const [customTesting, setCustomTesting] = useState(false);
+  const [customTestResult, setCustomTestResult] = useState<LlmTestResult | null>(null);
   const [failoverStatus, setFailoverStatus] = useState<LlmFailoverStatus | null>(null);
   const [failoverDraft, setFailoverDraft] = useState<LlmFailoverConfig>({
     auto_failover: true,
@@ -489,22 +497,13 @@ export function LlmConfigPanel({ onChanged }: Props) {
     cooldown_sec: 180,
   });
   const [savingFailover, setSavingFailover] = useState(false);
-  const [featureRoutes, setFeatureRoutes] = useState<LlmFeatureRouteItem[]>([]);
-  const [savingFeatureKey, setSavingFeatureKey] = useState<string | null>(null);
-  const [showFeatureRouting, setShowFeatureRouting] = useState(false);
-
-  const enabledProviders = useMemo(
-    () => providers.filter((p) => p.is_enabled),
-    [providers]
-  );
 
   const loadAll = async () => {
     try {
-      const [provs, pres, fo, routes] = await Promise.all([
+      const [provs, pres, fo] = await Promise.all([
         api.listLlmProviders(),
         api.listLlmPresets(),
         api.getLlmFailover().catch(() => null),
-        api.getLlmFeatureRouting().catch(() => [] as LlmFeatureRouteItem[]),
       ]);
       setProviders(provs);
       setPresets(pres);
@@ -512,32 +511,8 @@ export function LlmConfigPanel({ onChanged }: Props) {
         setFailoverStatus(fo);
         setFailoverDraft(fo.config);
       }
-      setFeatureRoutes(routes);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handleUpdateFeatureRoute = async (
-    feature: string,
-    patch: { enabled: boolean; provider_id: string | null; model: string | null }
-  ) => {
-    setSavingFeatureKey(feature);
-    try {
-      const updated = await api.updateLlmFeatureRouting([
-        {
-          feature,
-          enabled: patch.enabled,
-          provider_id: patch.provider_id,
-          model: patch.model,
-        },
-      ]);
-      setFeatureRoutes(updated);
-      onChanged?.();
-    } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSavingFeatureKey(null);
     }
   };
 
@@ -773,10 +748,68 @@ export function LlmConfigPanel({ onChanged }: Props) {
     }
   };
 
+  const handleTestCustomConnection = async () => {
+    const baseUrl = customForm.base_url.trim();
+    const targetModel = (customForm.default_model || customForm.models[0] || "").trim();
+    if (!baseUrl) {
+      setCustomTestResult({
+        ok: false,
+        provider_id: "draft",
+        model: targetModel || "-",
+        latency_ms: 0,
+        reply_preview: null,
+        error: tx("请先填写 Base URL", "Please enter Base URL first"),
+      });
+      return;
+    }
+    if (!targetModel) {
+      setCustomTestResult({
+        ok: false,
+        provider_id: "draft",
+        model: "-",
+        latency_ms: 0,
+        reply_preview: null,
+        error: tx("请先拉取在线模型或手动添加至少一个模型 ID", "Please fetch or add at least one model ID first"),
+      });
+      return;
+    }
+    setCustomTesting(true);
+    setCustomTestResult(null);
+    try {
+      const res = await api.testLlmConnectionStateless({
+        protocol: customForm.protocol,
+        base_url: baseUrl,
+        api_key: customForm.api_key.trim() || undefined,
+        model: targetModel,
+      });
+      setCustomTestResult(res);
+    } catch (err) {
+      setCustomTestResult({
+        ok: false,
+        provider_id: "draft",
+        model: targetModel,
+        latency_ms: 0,
+        reply_preview: null,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setCustomTesting(false);
+    }
+  };
+
   const handleCreateCustom = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customForm.name.trim() || !customForm.base_url.trim()) return;
-    const defaultModel = customForm.default_model.trim() || customForm.models[0] || "gpt-4o-mini";
+    const defaultModel = (customForm.default_model || customForm.models[0] || "").trim();
+    if (!defaultModel) {
+      setNotice(
+        tx(
+          "请先点击「自动拉取在线模型」或在下方手动添加至少一个模型 ID",
+          "Please fetch online models or add at least one model ID before creating"
+        )
+      );
+      return;
+    }
     const models = Array.from(new Set([defaultModel, ...customForm.models].filter(Boolean)));
     try {
       await api.createLlmProvider({
@@ -793,14 +826,15 @@ export function LlmConfigPanel({ onChanged }: Props) {
       setShowAddCustom(false);
       setCustomRemoteModels([]);
       setCustomFetchError(null);
+      setCustomTestResult(null);
       setCustomForm({
         name: "",
         vendor: "custom",
         protocol: "openai_compatible",
-        base_url: "http://127.0.0.1:11434/v1",
+        base_url: "",
         api_key: "",
-        default_model: "qwen2.5:14b",
-        models: ["qwen2.5:14b", "llama3.2"],
+        default_model: "",
+        models: [],
         is_enabled: true,
         is_default: false,
       });
@@ -1025,141 +1059,6 @@ export function LlmConfigPanel({ onChanged }: Props) {
         )}
       </div>
 
-      {/* Per-Module AI Empowerment Model Selector & Toggle (Collapsed by default) */}
-      {featureRoutes.length > 0 && (
-        <div className="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setShowFeatureRouting((prev) => !prev)}
-            className="flex w-full flex-wrap items-center justify-between gap-2 text-left"
-          >
-            <div className="flex items-center gap-2">
-              {showFeatureRouting ? (
-                <ChevronDown className="h-4 w-4 text-slate-400" />
-              ) : (
-                <ChevronRight className="h-4 w-4 text-slate-400" />
-              )}
-              <Sparkles className="h-4 w-4 text-indigo-400" />
-              <span className="font-semibold text-slate-100">
-                {tx("AI 自动赋能模块配置（自由选模型 / 可不开启）", "AI Module Model Routing & Toggles")}
-              </span>
-              <span className="rounded-full border border-slate-700/80 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300">
-                {tx(
-                  `已开启 ${featureRoutes.filter((r) => r.enabled).length} / ${featureRoutes.length}`,
-                  `${featureRoutes.filter((r) => r.enabled).length} / ${featureRoutes.length} On`
-                )}
-              </span>
-            </div>
-            <span className="text-[11px] text-slate-400">
-              {showFeatureRouting
-                ? tx("收起配置", "Collapse")
-                : tx("点击展开各场景开关与模型绑定", "Expand to configure")}
-            </span>
-          </button>
-
-          {showFeatureRouting && (
-            <div className="mt-3 space-y-2.5 border-t border-slate-800/80 pt-3">
-              <div className="text-[11px] text-slate-400">
-                {tx(
-                  "每个场景可独立关闭，或指定任意已启用的大模型",
-                  "Toggle each module independently or bind any enabled model"
-                )}
-              </div>
-              <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                {featureRoutes.map((route) => {
-                  const selectValue =
-                    route.provider_id && route.model
-                      ? `${route.provider_id}::${route.model}`
-                      : "__default__";
-                  const isBusy = savingFeatureKey === route.feature;
-                  return (
-                    <div
-                      key={route.feature}
-                      className={`flex flex-col justify-between gap-2 rounded-lg border p-2.5 transition ${
-                        route.enabled
-                          ? "border-slate-800 bg-slate-900/70"
-                          : "border-slate-800/60 bg-slate-950/50 opacity-75"
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="font-medium text-slate-100">
-                            {tx(route.name_zh, route.name_en)}
-                          </div>
-                          <div className="mt-0.5 text-[10px] leading-relaxed text-slate-400">
-                            {tx(route.desc_zh, route.desc_en)}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            void handleUpdateFeatureRoute(route.feature, {
-                              enabled: !route.enabled,
-                              provider_id: route.provider_id,
-                              model: route.model,
-                            })
-                          }
-                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-medium transition disabled:opacity-50 ${
-                            route.enabled
-                              ? "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
-                              : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                          }`}
-                        >
-                          {route.enabled ? tx("已开启", "On") : tx("不开启", "Off")}
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <select
-                          disabled={!route.enabled || isBusy}
-                          value={selectValue}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            if (val === "__default__") {
-                              void handleUpdateFeatureRoute(route.feature, {
-                                enabled: route.enabled,
-                                provider_id: null,
-                                model: null,
-                              });
-                            } else {
-                              const [provId, ...modelParts] = val.split("::");
-                              const modelName = modelParts.join("::");
-                              void handleUpdateFeatureRoute(route.feature, {
-                                enabled: route.enabled,
-                                provider_id: provId || null,
-                                model: modelName || null,
-                              });
-                            }
-                          }}
-                          className="min-w-0 flex-1 rounded-lg border border-slate-700/80 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200 outline-none focus:border-indigo-500 disabled:opacity-45"
-                        >
-                          <option value="__default__">
-                            {tx("跟随全局默认模型", "Follow Global Default")}
-                            {route.effective_mode === "default" && route.effective_model
-                              ? ` (${route.effective_provider_name} · ${route.effective_model})`
-                              : ""}
-                          </option>
-                          {enabledProviders.map((prov) => (
-                            <optgroup key={prov.id} label={prov.name}>
-                              {prov.models.map((m) => (
-                                <option key={`${prov.id}::${m}`} value={`${prov.id}::${m}`}>
-                                  {prov.name} · {m}
-                                </option>
-                              ))}
-                            </optgroup>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Add Custom API Form */}
       {showAddCustom && (
         <form
@@ -1179,6 +1078,7 @@ export function LlmConfigPanel({ onChanged }: Props) {
                   onClick={() => {
                     setCustomRemoteModels([]);
                     setCustomFetchError(null);
+                    setCustomTestResult(null);
                     setCustomForm((prev) => ({
                       ...prev,
                       name: tpl.name,
@@ -1211,9 +1111,10 @@ export function LlmConfigPanel({ onChanged }: Props) {
               <span className="text-slate-300">{t("llm.protocol")}</span>
               <select
                 value={customForm.protocol}
-                onChange={(e) =>
-                  setCustomForm({ ...customForm, protocol: e.target.value as LlmProtocol })
-                }
+                onChange={(e) => {
+                  setCustomTestResult(null);
+                  setCustomForm({ ...customForm, protocol: e.target.value as LlmProtocol });
+                }}
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-100 outline-none focus:border-indigo-500"
               >
                 <option value="openai_compatible">{t("llm.protocolOpenai")}</option>
@@ -1226,7 +1127,10 @@ export function LlmConfigPanel({ onChanged }: Props) {
               <input
                 required
                 value={customForm.base_url}
-                onChange={(e) => setCustomForm({ ...customForm, base_url: e.target.value })}
+                onChange={(e) => {
+                  setCustomTestResult(null);
+                  setCustomForm({ ...customForm, base_url: e.target.value });
+                }}
                 placeholder="https://api.example.com/v1"
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-indigo-500"
               />
@@ -1236,7 +1140,10 @@ export function LlmConfigPanel({ onChanged }: Props) {
               <input
                 type="password"
                 value={customForm.api_key}
-                onChange={(e) => setCustomForm({ ...customForm, api_key: e.target.value })}
+                onChange={(e) => {
+                  setCustomTestResult(null);
+                  setCustomForm({ ...customForm, api_key: e.target.value });
+                }}
                 placeholder="sk-... (Ollama local can be empty)"
                 className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-slate-100 outline-none focus:border-indigo-500"
               />
@@ -1250,13 +1157,47 @@ export function LlmConfigPanel({ onChanged }: Props) {
             fetching={customFetching}
             fetchError={customFetchError}
             onFetch={() => void handleFetchCustomModels()}
-            onChangeSelected={(models) => setCustomForm((prev) => ({ ...prev, models }))}
-            onChangeDefault={(default_model) =>
-              setCustomForm((prev) => ({ ...prev, default_model }))
-            }
+            onChangeSelected={(models) => {
+              setCustomTestResult(null);
+              setCustomForm((prev) => ({ ...prev, models }));
+            }}
+            onChangeDefault={(default_model) => {
+              setCustomTestResult(null);
+              setCustomForm((prev) => ({ ...prev, default_model }));
+            }}
           />
 
-          <div className="flex items-center justify-end gap-2 pt-1">
+          {customTestResult && (
+            <div
+              className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                customTestResult.ok
+                  ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                  : "border-rose-500/35 bg-rose-500/10 text-rose-300"
+              }`}
+            >
+              {customTestResult.ok ? (
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              )}
+              <div className="min-w-0 break-all">
+                {customTestResult.ok
+                  ? `${customTestResult.model} · ${customTestResult.latency_ms}ms · ${customTestResult.reply_preview}`
+                  : customTestResult.error}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={customTesting || !customForm.base_url.trim()}
+              onClick={() => void handleTestCustomConnection()}
+              className="mr-auto inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-45"
+            >
+              <Zap className={`h-3.5 w-3.5 ${customTesting ? "animate-pulse" : ""}`} />
+              {customTesting ? t("llm.testing") : t("llm.testConn")}
+            </button>
             <button
               type="button"
               onClick={() => setShowAddCustom(false)}

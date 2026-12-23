@@ -14,6 +14,7 @@
 
 <p>
   <a href="https://hyperman.space"><img src="https://img.shields.io/badge/Website-hyperman.space-6366F1?style=flat-square&logo=googlechrome&logoColor=white" alt="Website" /></a>
+  <img src="https://img.shields.io/badge/Version-v0.3.0-8B5CF6?style=flat-square" alt="Version v0.3.0" />
   <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows%20%7C%20Docker%20%7C%20PWA-0EA5E9?style=flat-square" alt="Platform" />
   <img src="https://img.shields.io/badge/Tauri-v2-24C8D8?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/FastAPI-Python%203.12+-009688?style=flat-square&logo=fastapi&logoColor=white" alt="FastAPI" />
@@ -39,58 +40,66 @@
 
 ## Why Hyperman?
 
-Modern productivity workflows are fragmented across a dozen disconnected apps and cloud SaaS silos. **Hyperman** brings them into one unified, local-first loop with a **Desktop-Heavy Command Center + Mobile-Light Remote + 24/7 Local Daemon** architecture — combining daily execution, multi-provider AI governance, local coding agent orchestration, Obsidian knowledge sync, multi-asset investing, K12 study tutoring, and business/cost tracking:
+Modern productivity workflows are fragmented across a dozen disconnected apps and cloud SaaS silos. **Hyperman** brings them into one unified, local-first loop with a **Desktop-Heavy Command Center + Mobile-Light Remote + 24/7 Local Daemon** architecture — combining daily execution, AI chat & personal agent, scheduled AI routines, zero-config web reading, Knowledge Notes, Investing, Business, K12 Study, and AI Coding assistants:
 
-- **Local-First & Zero Lock-In**: Structured state lives in local `SQLite (WAL + FTS5)` while long-form notes sync bidirectionally with your **Obsidian Vault** in plain Markdown. Prefer cloud access? Deploy in one command with **Docker + automatic HTTPS**.
-- **Native, Zero-Dependency Desktop App**: Built with **Tauri v2** (~33 MB standalone installer) bundling a self-contained Python sidecar — no Python or Node setup required. Includes menu bar tray, `Option+Space` floating Quick Capture, `Cmd+K` Command Palette, and native OS notifications.
-- **Lightweight Mobile Control Anywhere**: No extra mobile app to install — scan a QR code to connect via **iOS / Android PWA**, **WeChat ClawBot**, or **Bark** for voice capture, morning briefs, task check-offs, and remote Allow/Deny approvals for your local coding agents.
-- **Unified AI Hub & Zero Plaintext Secrets**: Built-in support for 6 major LLM providers plus local/custom endpoints (Ollama, LM Studio, OpenRouter) with automatic failover and per-feature routing. All API keys are isolated in a `0600` secrets file and never written to SQLite or notes.
+- **Local-First & Zero Lock-In**: Structured state lives in local `SQLite (WAL + FTS5)` while Knowledge Notes stay in plain Markdown and sync bidirectionally with **Obsidian Vault**. Prefer cloud access? Deploy in one command with **Docker + automatic HTTPS**.
+- **Native, Zero-Dependency Desktop App**: Built with **Tauri v2** bundling a self-contained Python sidecar — no Python or Node setup required. Includes menu bar tray, `Option+Space` floating Quick Capture, `Option+Shift+A` global selection Q&A, `Option+Shift+S` screenshot Q&A, `Cmd+K` Command Palette, native notifications, and **zero-uninstall in-place auto-update & restart**.
+- **Voice-First & Lightweight Mobile Control Anywhere**: No extra mobile app to install — scan a QR code to connect via **iOS / Android PWA** (with floating **Hold-to-Talk** voice command), **WeChat ClawBot** (voice notes + `/ask`, `/记住`, `/记忆`), or **Bark** to control your local workbench on the go.
+- **Modular Workspace & Zero Plaintext Secrets**: Switch role presets (All-in-One / Work / Investing / Family / Indie Dev) or toggle individual modules and customize the 6 Today cockpit cards (drag-to-reorder & hide/show). All LLM, MCP, web search, and speech API keys are isolated in `0600` files and never written to SQLite or notes.
 
 ---
 
 ## Key Features
 
-### 1. Today Dashboard, Daily Execution & Obsidian Knowledge Base
-- **Today Command Center**: Aggregates priority todos, pending inbox triage, daily AI token usage & monthly budget, K12 due mistakes, CRM follow-ups, high-priority market catalysts, and active business projects — with a built-in 3-minute evening review exported to Obsidian `Daily/YYYY-MM-DD.md`.
-- **Global Inbox & Multi-Channel Reminders**: Capture ideas via `Option+Space` floating window, iOS Shortcuts, or WeChat ClawBot; auto-summarize with AI and convert in one click to Todos, Web Clippings, Investing, Business, or Software entries. Multi-channel delivery via native OS notifications, in-app toasts, WeChat, and Bark.
-- **Obsidian Two-Way Sync & Web Clipper**: `watchdog` real-time sync with SHA-256 anti-loop protection and FTS5 full-text search; built-in **Preview / Split / Source** Markdown editor and one-click URL web clipper with AI summaries.
-- **Software Catalog & Utility Toolbox**: Secret-safe software metadata catalog (masked identifiers & password-vault URIs only); pinnable sidebar toolbox with Weather, Multi-language Translator, Scientific Calculator, and QR Code generator.
+### 1. Today Cockpit, Daily Execution, Scheduled AI Routines & Knowledge Notes
+- **Today Command Center**: Aggregates priority todos, pending inbox triage, daily AI token usage & monthly budget, K12 due mistakes, CRM follow-ups, Top-3 high-relevance market catalysts, and active business projects — with **customizable drag-to-reorder & hide/show controls for all 6 main cards**, streamlined top-right icon actions, and a 3-minute evening review exported to `Daily/YYYY-MM-DD.md`.
+- **Global Inbox, Todos & Personal AI Routines**: Capture ideas via `Option+Space` floating window (text/voice/screenshot), iOS Shortcuts, or WeChat ClawBot; **visual Todo Recurrence Picker** (daily, weekdays, custom weekdays/month-day/interval); unified Reminders & **Natural-Language Scheduled AI Routines** (including a built-in zero-token Morning Brief routine) with dry-run previews, run logs, multi-channel delivery (Desktop / WeChat / Bark / Knowledge Notes / Today Brief), and explicit write whitelists.
+- **Knowledge Notes (Obsidian Two-Way Sync Compatible)**: Supports **custom nested folders, creating or batch-importing local documents (MD / TXT / PDF / Word / code) into any folder, in-app safe delete confirmation dialogs, and a collapsible directory tree**; includes `watchdog` real-time sync, SHA-256 anti-loop guard, FTS5/vector hybrid RAG, **Preview / Split / Source** Markdown editor, and one-click URL web clipper.
 
-### 2. Native Personal Assistant Agent, 3-Tier Memory, MCP & LLM Governance
+<img src="https://hyperman.space/assets/screenshot-notes-en.png" alt="Knowledge Notes (Nested Folders & Markdown Preview)" width="100%" />
+
+- **Modular Workspace, Software Catalog & Toolbox**: Role presets and per-module visibility toggles with zero data loss; secret-safe software catalog; pinnable sidebar toolbox with Weather, Multi-language Translator, Scientific Calculator, and QR Code generator.
+
+### 2. Native Personal Assistant Agent, Plugins Hub, Web Reading, Skills & Voice Input
 
 <img src="https://hyperman.space/assets/screenshot-chat-en.png" alt="Personal Assistant Agent & Multi-Model Chat" width="100%" />
 
-- **Native Personal Agent (Built-in Local Tools + Interactive Write Confirmation)**: Multi-protocol streaming Tool Calling across OpenAI-compatible, Anthropic, and Gemini APIs — directly query & create Todos, Reminders, Inbox, Obsidian notes, Investing holdings/watchlists/plans/flashes, Daily Briefs, Software catalog, Business/CRM, Costs, K12 mistakes, and dispatch local Coding Agents. **Every write action asks for confirmation by default** (with per-thread auto-approve toggle and per-tool enable/disable).
-- **3-Tier Personal Memory Engine**: Short-term auto-compaction, medium-term episodic summaries (plus nightly digest), and long-term profile/preference/rule memory with **two-way Obsidian `Hyperman/Memory.md` sync** and **FTS5 + Embedding RRF hybrid semantic search**.
-- **Standard MCP Client & Multimodal Image Chat**: Attach external `stdio` or `Streamable HTTP` MCP servers (secrets isolated in a `0600` file); upload or paste up to 4 screenshots directly in Chat across all 3 LLM protocols.
-- **6 Major Providers + Auto-Failover**: Pre-configured for **DeepSeek, Zhipu GLM, Qwen, OpenAI, Google Gemini, and Anthropic Claude** plus custom/Ollama endpoints, mid-conversation switching, automatic plain-chat fallback for non-tool models, and budget tracking.
+- **Native Personal Agent (Local Tools + Shield Write Confirmation)**: Multi-protocol streaming Tool Calling across OpenAI-compatible, Anthropic, and Gemini APIs — directly query & create Todos, Reminders, Inbox, Knowledge Notes, Personal Skills, MCP servers, Investing holdings/watchlists/plans/flashes, Daily Briefs, Software catalog, Business/CRM, Costs, K12 mistakes, and dispatch local Coding Agents. **Unified composer card** places Image / Document / Screenshot / **Shield Write-Confirm toggle** on the bottom-left and Voice / Send on the bottom-right; features **free scroll-up detach + Jump-to-Latest button, floating Prompt Anchor Jumper, Keep-Alive background streaming across tabs, and message Copy & Re-edit**.
+- **New Plugins Hub (5-in-1 AI Extensions Console)**: Dedicated sidebar entry right under AI Chat uniting **MCP, Skills, 3-Tier Memory, Web Search, and Voice STT** — with fuzzy search, per-item enable/disable/delete, and isolated credential management.
 
-### 3. Local Coding Agent Command Center
+<img src="https://hyperman.space/assets/screenshot-plugins-en.png" alt="Plugins Hub (MCP / Skills / Memory / Web Search / Voice STT)" width="100%" />
 
-<img src="https://hyperman.space/assets/screenshot-agents-en.png" alt="Coding Agent Command Center" width="100%" />
+- **Out-of-the-Box Web Search & Deep Reading**: Zero-key fallback search (**Bing CN**, Bing RSS, DuckDuckGo) out of the box plus optional **Baidu Qianfan AI Search / Bocha / Zhipu Web Search / Tavily / Brave / self-hosted SearXNG** keys (`0600` isolated), per-hop SSRF protection, macOS system proxy auto-detection, empty-result circuit breaker, and numbered source citations.
+- **Local Document Attachments, Knowledge RAG & 1-Click Chat-to-Skill**: Attach/drop PDF, Word, Markdown, CSV, and code files (raw text injected per turn while SQLite persists only lightweight summaries, plus 1-click Save to Notes); 1-click Knowledge Notes hybrid RAG toggle; Personal Skills library with `/` slash autocomplete, Obsidian `Hyperman/Skills/` sync, Routine integration, and **1-click "Save as Skill" distillation straight from any Chat conversation**.
+- **Voice-First Input & Desktop Selection/Screenshot Q&A**: Unified STT engine (OpenAI Whisper-compatible API + local CLI fallback, `0600` isolated key) powering desktop & mobile dictation, mobile PWA **Hold-to-Talk**, and **WeChat voice-note commands**; native `Option+Shift+A` (`CGEvent`) global selection Q&A and `Option+Shift+S` interactive screenshot Q&A.
+- **6 Major Providers + Dedicated AI Routing & Pre-Save Connectivity Test**: Pre-configured for **DeepSeek, Zhipu GLM, Qwen, OpenAI, Google Gemini, and Anthropic Claude** plus clean custom/Ollama endpoints with **pre-save connection testing**; dedicated **AI Auto-Empowerment Routing** tab, compact hover-tooltip `AI Enhanced` badge, auto-failover, role bots, and budget tracking.
+
+### 3. AI Coding Assistant (Local Coding CLI Console)
+
+<img src="https://hyperman.space/assets/screenshot-agents-en.png" alt="AI Coding Assistant" width="100%" />
 
 - **4 Coding CLIs in One Console**: Orchestrate local **`Antigravity` (`agy`)**, **`Codex CLI` (`codex`)**, **`CodeBuddy CLI` (`codebuddy`)**, and **`OpenCode CLI` (`opencode`)** with automatic environment/version detection and guided setup.
-- **Approval Gate & Git Review**: Intercepts high-risk commands for one-tap **Allow / Deny** from Desktop, iPhone PWA, or WeChat; includes Git Diff viewer, one-click Commit, and session report export to Obsidian.
+- **Approval Gate & Git Review**: Intercepts high-risk commands for one-tap **Allow / Deny** from Desktop, iPhone PWA, or WeChat; includes Git Diff viewer, one-click Commit, and session report export to Knowledge Notes.
 
-### 4. Multi-Asset Investing & Stock F10 Deep Profile
+### 4. Investing Assistant & Stock F10 Deep Profile
 
-<img src="https://hyperman.space/assets/screenshot-investing-en.png" alt="Multi-Asset Investing Assistant" width="100%" />
+<img src="https://hyperman.space/assets/screenshot-investing-en.png" alt="Investing Assistant" width="100%" />
 
 - **10 Asset Classes**: Track **CN A-Shares, ETFs, Mutual Funds, Gold, Futures, Crypto (BTC/ETH/SOL), HK Stocks, US Stocks, Indices, and Sectors** with live quotes and quick benchmark presets.
 - **Stock F10 Deep Profile Modal**: Parallel-fetches live valuation (PE-TTM, PB, Market Cap, Turnover), revenue breakdown & gross margin bars, shareholder count & chip concentration history, trailing 4-quarter financials, sector concepts, latest announcements, and **analyst target price ranges**.
-- **3-Source 24/7 News Noise Reduction**: Aggregates live feeds from CLS, Eastmoney, and 10jqka; applies watchlist-aware AI relevance scoring and impact analysis linked to your trade plans and review reminders.
+- **3-Source 24/7 News Noise Reduction & Search**: Aggregates live feeds from CLS, Eastmoney, and 10jqka; applies watchlist-aware AI relevance scoring and impact analysis with **20-item pagination and multi-keyword fuzzy search across stored events**, linked to trade plans and review reminders.
 
-### 5. K12 Lightweight Study Tutor
+### 5. K12 Study Assistant (Elementary & Middle School)
 
-<img src="https://hyperman.space/assets/screenshot-study-en.png" alt="K12 Study Tutor" width="100%" />
+<img src="https://hyperman.space/assets/screenshot-study-en.png" alt="K12 Study Assistant" width="100%" />
 
 - **School Material Library & Offline Vision OCR**: Syncs subject folders (PDF / Word / Images) with zero-token **local offline Vision OCR** and optional AI multimodal visual parsing.
 - **Targeted Quizzes & A4 PDF Printing**: Generates structured practice sheets from synced materials and mistake weak points, exporting crisp **A4 PDFs (Student Quiz & Parent Answer Key)** ready to print.
 - **Dual-Mode Photo Tutor**: Switch between **Socratic Student Mode** (guided hints without giving away answers) and **Parent Quick Mode** via camera photo, file upload, or clipboard screenshot — with one-click mistake notebook capture and spaced repetition reminders.
 
-### 6. Business CRM, Multi-Currency Ledger & Mobile Companion
-- **Business Funnel & Contacts CRM**: Track opportunities from Idea → Active with automatic contact follow-up reminders; multi-currency cost ledger (**CNY / USD / HKD**) with FX-adjusted ROI and 7-day renewal alerts.
-- **iPhone PWA & WeChat ClawBot**: Safe-area adapted mobile UI with QR permanent pairing over LAN/Tailscale; use WeChat directly to capture notes, read morning briefs, approve coding agents, archive homework, and generate printable quizzes.
+### 6. Business Assistant, Multi-Currency Ledger & Mobile Companion
+- **Business Assistant (Pipeline & CRM)**: Track opportunities from Idea → Active with automatic contact follow-up reminders; multi-currency cost ledger (**CNY / USD / HKD**) with FX-adjusted ROI and 7-day renewal alerts.
+- **iPhone PWA & WeChat ClawBot**: Safe-area adapted mobile UI with QR permanent pairing over LAN/Tailscale, clean bottom **More** all-features hub, and floating Hold-to-Talk voice commands; use WeChat via text, voice notes, or images to capture notes, read morning briefs, approve coding agents, archive homework, and generate printable quizzes.
 
 <table>
   <tr>
@@ -241,6 +250,7 @@ Hyperman follows **Local-First + On-Demand Network + Graceful Degradation**. Per
 | Category | Providers / Sources | Notes |
 | :--- | :--- | :--- |
 | **LLM APIs (User-Configured)** | DeepSeek, Zhipu GLM, Qwen, OpenAI, Google Gemini, Anthropic Claude, Custom (e.g., Ollama) | Keys stored exclusively in `~/.hyperman/llm_secrets.json` (`0600`); background AI falls back to local heuristics when unconfigured |
+| **Web Search & Speech STT** | Baidu Qianfan AI Search, Bocha, Zhipu Web Search, Tavily, Brave, SearXNG, Bing CN zero-key fallback; Whisper-compatible API / local CLI | Keys strictly isolated in `search_secrets.json` / `speech_secrets.json` (`0600`); zero-key search works out of the box |
 | **Market Quotes & F10** | Tencent Finance, Sina Finance, Eastmoney (Funds / F10 / Announcements / Analyst Reports), OKX | Public unauthenticated endpoints covering CN/HK/US stocks, ETFs, funds, gold, futures & crypto |
 | **24/7 Market News** | CLS, Eastmoney Fast News, 10jqka | LLM scoring is triggered only for watchlist matches or explicit clippings |
 | **Messaging & Push** | WeChat ClawBot (Tencent iLink), Bark Push | Opt-in QR login and user-configured Bark server |
@@ -253,7 +263,7 @@ Hyperman follows **Local-First + On-Demand Network + Graceful Degradation**. Per
 ## Security & Privacy
 
 - **Mandatory Bearer Auth**: First boot generates a high-entropy `hm_...` token in `~/.hyperman/auth.token` (`0600`); every `/api/v1/*` endpoint (except `/health`) and WebSocket connection requires authentication.
-- **Isolated LLM Secrets**: All API keys live exclusively in `~/.hyperman/llm_secrets.json` (`0600`) — never written to SQLite, Obsidian notes, or logs; HTTP responses only return masked previews (e.g., `sk-a****1234`).
+- **Isolated Secret Stores**: All API keys — LLM (`llm_secrets.json`), MCP (`mcp_secrets.json`), Web Search (`search_secrets.json`), and Speech STT (`speech_secrets.json`) — live exclusively in `~/.hyperman/` `0600` files, never written to SQLite, Knowledge Notes, or logs; HTTP responses only return masked previews (e.g., `sk-a****1234`).
 - **Plaintext Credential Sanitizer**: `services/daemon/app/core/sanitizer.py` blocks accidental writes of raw API keys, passwords, or private keys across Inbox, Software Catalog, Agent Sessions, and Obsidian docs.
 - **Zero Public Exposure by Default**: Accessible only via localhost, LAN Wi-Fi, or Tailscale private mesh; optional anonymous install telemetry sends only a one-way salted hardware hash and can be disabled anytime in Settings.
 

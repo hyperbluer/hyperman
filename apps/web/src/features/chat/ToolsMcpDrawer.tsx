@@ -1,15 +1,25 @@
-import { useCallback, useEffect, useState } from "react";
-import { Plug, Plus, RefreshCw, ShieldCheck, Trash2, Wrench, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ArrowLeft,
+  ExternalLink,
+  Plug,
+  RefreshCw,
+  Search,
+  Trash2,
+  Wrench,
+  X,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { useI18n } from "@/lib/i18n";
-import type { ChatToolInfo, McpServerItem, McpTransport } from "@/lib/types";
+import type { ChatToolInfo, McpServerItem } from "@/lib/types";
 
 interface Props {
   open: boolean;
   onClose: () => void;
+  onManageInPlugins?: () => void;
 }
 
-export function ToolsMcpDrawer({ open, onClose }: Props) {
+export function ToolsMcpDrawer({ open, onClose, onManageInPlugins }: Props) {
   const { tx } = useI18n();
   const [tab, setTab] = useState<"tools" | "mcp">("tools");
   const [tools, setTools] = useState<ChatToolInfo[]>([]);
@@ -17,23 +27,13 @@ export function ToolsMcpDrawer({ open, onClose }: Props) {
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [discoveringId, setDiscoveringId] = useState<string | null>(null);
-
-  // Add MCP server form
-  const [name, setName] = useState("");
-  const [transport, setTransport] = useState<McpTransport>("stdio");
-  const [command, setCommand] = useState("npx");
-  const [argsText, setArgsText] = useState("-y @modelcontextprotocol/server-filesystem /tmp");
-  const [url, setUrl] = useState("http://127.0.0.1:8080/mcp");
-  const [toolMode, setToolMode] = useState<"read" | "write">("write");
-  const [creating, setCreating] = useState(false);
+  const [toolSearch, setToolSearch] = useState("");
+  const [mcpSearch, setMcpSearch] = useState("");
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [toolList, srvList] = await Promise.all([
-        api.listChatTools(),
-        api.listMcpServers(),
-      ]);
+      const [toolList, srvList] = await Promise.all([api.listChatTools(), api.listMcpServers()]);
       setTools(toolList);
       setServers(srvList);
     } catch (err) {
@@ -46,6 +46,45 @@ export function ToolsMcpDrawer({ open, onClose }: Props) {
   useEffect(() => {
     if (open) void loadAll();
   }, [open, loadAll]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  const filteredTools = useMemo(() => {
+    const q = toolSearch.trim().toLowerCase();
+    if (!q) return tools;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return tools.filter((t) => {
+      const hay = `${t.label} ${t.name} ${t.description} ${t.source || ""}`.toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    });
+  }, [tools, toolSearch]);
+
+  const filteredServers = useMemo(() => {
+    const q = mcpSearch.trim().toLowerCase();
+    if (!q) return servers;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    return servers.filter((srv) => {
+      const hay = [
+        srv.name,
+        srv.slug,
+        srv.transport,
+        srv.url || "",
+        srv.command || "",
+        ...(srv.args || []),
+        ...srv.tools.map((t) => `${t.name} ${t.description}`),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return tokens.every((tok) => hay.includes(tok));
+    });
+  }, [servers, mcpSearch]);
 
   const handleToggleTool = async (toolName: string) => {
     const nextTools = tools.map((t) =>
@@ -61,48 +100,13 @@ export function ToolsMcpDrawer({ open, onClose }: Props) {
     }
   };
 
-  const handleCreateMcp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || creating) return;
-    setCreating(true);
-    setFeedback(null);
-    try {
-      const parsedArgs = argsText
-        .split(/\s+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const created = await api.createMcpServer({
-        name: name.trim(),
-        transport,
-        command: transport === "stdio" ? command.trim() : null,
-        args: transport === "stdio" ? parsedArgs : [],
-        url: transport === "http" ? url.trim() : null,
-        tool_mode: toolMode,
-        enabled: true,
-      });
-      setName("");
-      setServers((prev) => [created, ...prev]);
-      setFeedback(
-        tx(
-          `已添加 MCP 服务「${created.name}」，点击右侧刷新按钮即可自动发现其工具。`,
-          `Added MCP server "${created.name}". Click Discover to fetch its tools.`
-        )
-      );
-    } catch (err) {
-      setFeedback(err instanceof Error ? err.message : String(err));
-    } finally {
-      setCreating(false);
-    }
-  };
-
   const handleDiscover = async (id: string) => {
     setDiscoveringId(id);
     setFeedback(null);
     try {
       const updated = await api.discoverMcpServer(id);
       setServers((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-      const toolList = await api.listChatTools();
-      setTools(toolList);
+      setTools(await api.listChatTools());
       setFeedback(
         tx(
           `已从「${updated.name}」发现 ${updated.tools.length} 个 MCP 工具`,
@@ -147,18 +151,31 @@ export function ToolsMcpDrawer({ open, onClose }: Props) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
+        style={{
+          paddingTop: "env(safe-area-inset-top, 0px)",
+          paddingBottom: "env(safe-area-inset-bottom, 0px)",
+        }}
         className="flex h-full w-full max-w-xl flex-col border-l border-slate-800 bg-slate-950 text-xs text-slate-200 shadow-2xl"
       >
-        <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-3 py-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-medium text-slate-200 active:scale-95 md:hidden"
+              aria-label={tx("返回", "Back")}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>{tx("返回", "Back")}</span>
+            </button>
+            <span className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400 sm:flex">
               <Plug className="h-4 w-4" />
             </span>
-            <div>
-              <div className="text-sm font-semibold text-slate-100">
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold text-slate-100">
                 {tx("智能体工具与 MCP 扩展", "Agent Tools & MCP Servers")}
               </div>
-              <div className="text-[11px] text-slate-400">
+              <div className="truncate text-[11px] text-slate-400">
                 {tx(
                   `已启用 ${enabledCount}/${tools.length} 个工具 · 支持标准 stdio / HTTP MCP`,
                   `${enabledCount}/${tools.length} tools active · Standard stdio & HTTP MCP`
@@ -166,17 +183,33 @@ export function ToolsMcpDrawer({ open, onClose }: Props) {
               </div>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onManageInPlugins && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onManageInPlugins();
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:border-indigo-500/50 hover:text-indigo-200"
+              >
+                <ExternalLink className="h-3 w-3 text-indigo-400" />
+                <span className="hidden sm:inline">{tx("插件中心", "Plugins")}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={tx("关闭", "Close")}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-slate-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Tabs */}
-        <div className="flex items-center gap-1 border-b border-slate-800 px-3.5 py-2">
+        {/* 2 Focused Tabs: Tools + External MCP Servers */}
+        <div className="hm-no-scrollbar flex shrink-0 items-center gap-1 overflow-x-auto border-b border-slate-800 px-3.5 py-2">
           <button
             type="button"
             onClick={() => setTab("tools")}
@@ -213,139 +246,141 @@ export function ToolsMcpDrawer({ open, onClose }: Props) {
         )}
 
         {tab === "tools" && (
-          <div className="flex-1 space-y-2 overflow-y-auto p-3.5">
-            {loading ? (
-              <div className="py-10 text-center text-slate-500">{tx("加载中...", "Loading...")}</div>
-            ) : (
-              tools.map((tool) => {
-                const isEnabled = tool.enabled !== false;
-                return (
-                  <label
-                    key={tool.name}
-                    className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-2.5 transition ${
-                      isEnabled
-                        ? "border-slate-800 bg-slate-900/55 hover:border-slate-700"
-                        : "border-slate-900 bg-slate-950/60 opacity-55"
-                    }`}
+          <div className="flex flex-1 flex-col overflow-hidden">
+            <div className="shrink-0 border-b border-slate-800/80 px-3.5 py-2.5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
+                <input
+                  value={toolSearch}
+                  onChange={(e) => setToolSearch(e.target.value)}
+                  placeholder={tx(
+                    "模糊搜索工具名称、标识、来源或功能描述...",
+                    "Fuzzy search tools by name, ID, source or description..."
+                  )}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 py-1.5 pl-8 pr-7 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-indigo-500"
+                />
+                {toolSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setToolSearch("")}
+                    className="absolute right-2 top-2 text-slate-500 hover:text-slate-200"
+                    aria-label={tx("清空搜索", "Clear")}
                   >
-                    <input
-                      type="checkbox"
-                      checked={isEnabled}
-                      onChange={() => void handleToggleTool(tool.name)}
-                      className="mt-0.5 h-3.5 w-3.5 accent-indigo-500"
-                    />
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-medium text-slate-100">{tool.label}</span>
-                        <span className="font-mono text-[10px] text-slate-500">{tool.name}</span>
-                        <span
-                          className={`rounded border px-1.5 py-0.5 text-[10px] ${
-                            tool.mode === "write"
-                              ? "border-amber-500/35 bg-amber-500/10 text-amber-300"
-                              : "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
-                          }`}
-                        >
-                          {tool.mode === "write" ? tx("写入·需确认", "write") : tx("只读", "read")}
-                        </span>
-                        {tool.source && tool.source !== "builtin" && (
-                          <span className="rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
-                            {tool.source}
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto p-3.5">
+              {loading ? (
+                <div className="py-10 text-center text-slate-500">{tx("加载中...", "Loading...")}</div>
+              ) : filteredTools.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-800 py-10 text-center text-slate-500">
+                  {tx("未找到匹配的工具", "No matching tools")}
+                </div>
+              ) : (
+                filteredTools.map((tool) => {
+                  const isEnabled = tool.enabled !== false;
+                  return (
+                    <label
+                      key={tool.name}
+                      className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-2.5 transition ${
+                        isEnabled
+                          ? "border-slate-800 bg-slate-900/55 hover:border-slate-700"
+                          : "border-slate-900 bg-slate-950/60 opacity-55"
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isEnabled}
+                        onChange={() => void handleToggleTool(tool.name)}
+                        className="mt-0.5 h-3.5 w-3.5 accent-indigo-500"
+                      />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-medium text-slate-100">{tool.label}</span>
+                          <span className="font-mono text-[10px] text-slate-500">{tool.name}</span>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10px] ${
+                              tool.mode === "write"
+                                ? "border-amber-500/35 bg-amber-500/10 text-amber-300"
+                                : "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                            }`}
+                          >
+                            {tool.mode === "write" ? tx("写入·需确认", "write") : tx("只读", "read")}
                           </span>
-                        )}
+                          {tool.source && tool.source !== "builtin" && (
+                            <span className="rounded border border-indigo-500/35 bg-indigo-500/15 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300">
+                              {tool.source}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] leading-relaxed text-slate-400">
+                          {tool.description}
+                        </p>
                       </div>
-                      <p className="text-[11px] leading-relaxed text-slate-400">
-                        {tool.description}
-                      </p>
-                    </div>
-                  </label>
-                );
-              })
-            )}
+                    </label>
+                  );
+                })
+              )}
+            </div>
           </div>
         )}
 
         {tab === "mcp" && (
           <div className="flex flex-1 flex-col overflow-hidden">
-            <form
-              onSubmit={handleCreateMcp}
-              className="space-y-2 border-b border-slate-800 bg-slate-900/40 p-3.5"
-            >
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="shrink-0 border-b border-slate-800/80 px-3.5 py-2.5">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
                 <input
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={tx("服务名称（如 Filesystem）", "Server name (e.g. GitHub)")}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100 outline-none focus:border-indigo-500"
+                  value={mcpSearch}
+                  onChange={(e) => setMcpSearch(e.target.value)}
+                  placeholder={tx(
+                    "模糊搜索 MCP 服务名、地址或已发现工具...",
+                    "Fuzzy search MCP servers or discovered tools..."
+                  )}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 py-1.5 pl-8 pr-7 text-xs text-slate-100 placeholder-slate-500 outline-none focus:border-indigo-500"
                 />
-                <select
-                  value={transport}
-                  onChange={(e) => setTransport(e.target.value as McpTransport)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-indigo-500"
-                >
-                  <option value="stdio">stdio（本地命令）</option>
-                  <option value="http">Streamable HTTP</option>
-                </select>
-                <select
-                  value={toolMode}
-                  onChange={(e) => setToolMode(e.target.value as "read" | "write")}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 outline-none focus:border-indigo-500"
-                >
-                  <option value="write">{tx("默认需二次确认", "Confirm writes (safe)")}</option>
-                  <option value="read">{tx("全部视为只读直行", "Treat as read-only")}</option>
-                </select>
+                {mcpSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setMcpSearch("")}
+                    className="absolute right-2 top-2 text-slate-500 hover:text-slate-200"
+                    aria-label={tx("清空搜索", "Clear")}
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
-
-              {transport === "stdio" ? (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <input
-                    value={command}
-                    onChange={(e) => setCommand(e.target.value)}
-                    placeholder="npx / uvx / python3"
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-100 outline-none focus:border-indigo-500"
-                  />
-                  <input
-                    value={argsText}
-                    onChange={(e) => setArgsText(e.target.value)}
-                    placeholder="-y @modelcontextprotocol/server-filesystem /path"
-                    className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-100 outline-none focus:border-indigo-500 sm:col-span-2"
-                  />
-                </div>
-              ) : (
-                <input
-                  value={url}
-                  onChange={(e) => setUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:8080/mcp"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-100 outline-none focus:border-indigo-500"
-                />
-              )}
-
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                  {tx("密钥独立保存在 0600 文件，不落库", "Secrets stored in 0600 file")}
-                </span>
-                <button
-                  type="submit"
-                  disabled={!name.trim() || creating}
-                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-45"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {creating ? tx("添加中...", "Adding...") : tx("添加 MCP", "Add MCP")}
-                </button>
-              </div>
-            </form>
+            </div>
 
             <div className="flex-1 space-y-2 overflow-y-auto p-3.5">
-              {servers.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-800 py-10 text-center text-slate-500">
-                  {tx(
-                    "尚未挂载外部 MCP Server。可在上方添加 stdio 或 HTTP MCP 服务扩展智能体能力。",
-                    "No external MCP servers configured yet. Add one above to extend Agent tools."
+              {filteredServers.length === 0 ? (
+                <div className="space-y-2 rounded-xl border border-dashed border-slate-800 py-10 text-center text-slate-500">
+                  <div>
+                    {mcpSearch.trim()
+                      ? tx("未找到匹配的 MCP 服务", "No matching MCP servers")
+                      : tx(
+                          "尚未挂载外部 MCP Server，请前往「插件中心 → MCP」新增配置。",
+                          "No external MCP servers configured yet. Add one in Plugins Hub → MCP."
+                        )}
+                  </div>
+                  {onManageInPlugins && !mcpSearch.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onManageInPlugins();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                    >
+                      <Plug className="h-3.5 w-3.5" />
+                      {tx("前往插件中心添加 MCP", "Open Plugins Hub")}
+                    </button>
                   )}
                 </div>
               ) : (
-                servers.map((srv) => (
+                filteredServers.map((srv) => (
                   <div
                     key={srv.id}
                     className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-900/50 p-3"
@@ -370,9 +405,7 @@ export function ToolsMcpDrawer({ open, onClose }: Props) {
                               : "border-slate-700 bg-slate-950 text-slate-400"
                         }`}
                       >
-                        {srv.last_status === "ok"
-                          ? `${srv.tools.length} tools`
-                          : srv.last_status}
+                        {srv.last_status === "ok" ? `${srv.tools.length} tools` : srv.last_status}
                       </span>
                       <div className="ml-auto flex items-center gap-1">
                         <button

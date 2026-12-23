@@ -552,3 +552,82 @@ class McpServer(Base):
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(String(64), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+# --- v0.3.0 Models (Personal Routines / Scheduled AI Automations) ---
+
+
+class AgentRoutine(Base):
+    """Scheduled natural-language personal assistant routine executed via APScheduler."""
+
+    __tablename__ = "agent_routines"
+    __table_args__ = (Index("ix_agent_routines_enabled", "enabled"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="ai_agent")
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    cron_expr: Mapped[str] = mapped_column(String(128), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="Asia/Shanghai")
+    enabled: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    allow_write_tools: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    allowed_write_tools_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    channels_json: Mapped[str] = mapped_column(Text, nullable=False, default='["desktop"]')
+    obsidian_subdir: Mapped[str] = mapped_column(String(120), nullable=False, default="Routines")
+    provider_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    max_steps: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    last_run_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    next_run_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class AgentRoutineRun(Base):
+    """Execution history log for AgentRoutine (ordered chronologically by monotonic ULID)."""
+
+    __tablename__ = "agent_routine_runs"
+    __table_args__ = (Index("ix_agent_routine_runs_routine_id", "routine_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    routine_id: Mapped[str] = mapped_column(
+        String(64), ForeignKey("agent_routines.id", ondelete="CASCADE"), nullable=False
+    )
+    trigger_source: Mapped[str] = mapped_column(String(32), nullable=False, default="schedule")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="ok")
+    output_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    tool_calls_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    delivery_results_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    provider_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    completion_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+# --- v0.3.0 P1 Models (Personal Skills / Slash Prompt Library) ---
+
+
+class PersonalSkill(Base):
+    """Reusable personal prompt/workflow skill invocable via `/` in Chat & Routines."""
+
+    __tablename__ = "personal_skills"
+    __table_args__ = (Index("ix_personal_skills_category", "category"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    category: Mapped[str] = mapped_column(String(32), nullable=False, default="general")
+    prompt_template: Mapped[str] = mapped_column(Text, nullable=False)
+    recommended_tools_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
+    is_builtin: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    enabled: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    obsidian_note_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)

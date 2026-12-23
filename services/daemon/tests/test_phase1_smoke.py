@@ -185,7 +185,7 @@ def test_system_update_check_endpoint_and_url_allowlist(client, monkeypatch):
 
         def json(self) -> dict:
             return {
-                "latest_version": "0.3.0",
+                "latest_version": "9.9.0",
                 "released_at": "2026-12-20",
                 "website_url": "https://hyperman.space",
                 "repo_url": "https://github.com/hyperbluer/hyperman",
@@ -194,8 +194,8 @@ def test_system_update_check_endpoint_and_url_allowlist(client, monkeypatch):
                     "macos_arm64": {
                         "available": True,
                         "label": "macOS Apple Silicon",
-                        "filename": "Hyperman_0.3.0_aarch64.dmg",
-                        "url": "https://hyperman.space/downloads/Hyperman_0.3.0_aarch64.dmg",
+                        "filename": "Hyperman_9.9.0_aarch64.dmg",
+                        "url": "https://hyperman.space/downloads/Hyperman_9.9.0_aarch64.dmg",
                     },
                     "macos_x64": {
                         "available": True,
@@ -223,7 +223,7 @@ def test_system_update_check_endpoint_and_url_allowlist(client, monkeypatch):
     data = res.json()
     assert data["online"] is True
     assert data["has_update"] is True
-    assert data["latest_version"] == "0.3.0"
+    assert data["latest_version"] == "9.9.0"
     assert data["downloads"]["macos_arm64"]["available"] is True
     # Rogue external URL must be rejected by allowlist
     assert data["downloads"]["macos_x64"]["available"] is False

@@ -12,6 +12,9 @@ Thumbs.db
 .env.*.local
 auth.token
 llm_secrets.json
+mcp_secrets.json
+search_secrets.json
+speech_secrets.json
 clawbot_session.json
 telemetry_state.json
 

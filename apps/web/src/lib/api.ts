@@ -4,6 +4,8 @@ import type {
   AgentGitDiff,
   AgentProvider,
   AgentProviderInfo,
+  AgentRoutine,
+  AgentRoutineRun,
   AgentSession,
   AlertRule,
   BackupLogItem,
@@ -15,10 +17,13 @@ import type {
   ChatBotPreset,
   ChatCompactResult,
   ChatConversation,
+  ChatDocAttachment,
   ChatImageInput,
   ChatMessage,
+  ChatRagSource,
   ChatToolCallRecord,
   ChatToolInfo,
+  ChatToSkillResult,
   CostCategory,
   CostItem,
   CostSummary,
@@ -30,6 +35,7 @@ import type {
   InboxItem,
   InvestAsset,
   InvestEvent,
+  InvestEventPage,
   InvestPlan,
   InvestSearchItem,
   InvestThesisSuggestResult,
@@ -51,18 +57,26 @@ import type {
   MemoryCategory,
   MemoryEpisode,
   MemorySyncResult,
+  ModuleId,
   ObsidianDocDetail,
+  ObsidianFolderResponse,
   ObsidianInitLocalResponse,
   ObsidianTreeResponse,
   PairingInfo,
+  PersonalSkill,
   PushConfigResponse,
   QuoteItem,
   ReminderItem,
+  RoutineChannel,
+  RoutineParseResult,
+  RoutineTemplateItem,
   SearchResponse,
   SettingsPayload,
   SoftwareCategory,
-  UserMemory,
   SoftwareItem,
+  SpeechConfig,
+  SpeechTranscribeResult,
+  UserMemory,
   StockProfileData,
   StudyBatchParseResult,
   StudyDifficulty,
@@ -85,8 +99,12 @@ import type {
   UiLocale,
   UiTheme,
   UpdateCheckResponse,
+  WebSearchConfig,
+  WebSearchProviderId,
+  WebSearchTestResult,
   WeChatClawBotStatus,
   WeChatQrPayload,
+  WorkspacePresetId,
 } from "./types";
 
 const TOKEN_STORAGE_KEY = "hyperman_auth_token";
@@ -94,8 +112,17 @@ const SERVER_URL_STORAGE_KEY = "hyperman_server_url";
 
 declare global {
   interface Window {
+    __TAURI__?: {
+      event?: {
+        listen?: <T = unknown>(
+          event: string,
+          handler: (event: { payload: T }) => void
+        ) => Promise<() => void>;
+      };
+    };
     __TAURI_INTERNALS__?: {
       invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+      transformCallback?: (callback: (payload: unknown) => void, once?: boolean) => number;
     };
   }
 }
@@ -234,6 +261,37 @@ export async function invokeTauriCommand<T = unknown>(
     return null;
   }
   return window.__TAURI_INTERNALS__.invoke<T>(cmd, args);
+}
+
+export async function listenTauriEvent<T = unknown>(
+  eventName: string,
+  handler: (payload: T) => void
+): Promise<() => void> {
+  if (window.__TAURI__?.event?.listen) {
+    return window.__TAURI__.event.listen<T>(eventName, (evt) => {
+      handler(evt.payload);
+    });
+  }
+  const internals = window.__TAURI_INTERNALS__;
+  if (internals?.invoke && internals.transformCallback) {
+    const callbackId = internals.transformCallback((raw: unknown) => {
+      const evt = raw as { payload?: T };
+      if (evt && "payload" in evt && evt.payload !== undefined) {
+        handler(evt.payload);
+      }
+    });
+    const eventId = await internals.invoke<number>("plugin:event|listen", {
+      event: eventName,
+      target: { kind: "Any" },
+      handler: callbackId,
+    });
+    return () => {
+      void internals
+        .invoke?.("plugin:event|unlisten", { event: eventName, eventId })
+        .catch(() => {});
+    };
+  }
+  return () => {};
 }
 
 export function safeHttpUrl(url: string | null | undefined): string | null {
@@ -476,6 +534,47 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
+  deleteObsidianDoc: (id: string) =>
+    request<void>(`/api/v1/obsidian/docs/${id}`, { method: "DELETE" }),
+  createObsidianFolder: (path: string) =>
+    request<ObsidianFolderResponse>("/api/v1/obsidian/folders", {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+  deleteObsidianFolder: (path: string, recursive = false) =>
+    request<{ ok: boolean; path: string; rel_path: string; deleted_docs: number }>(
+      `/api/v1/obsidian/folders?path=${encodeURIComponent(path)}&recursive=${recursive ? "true" : "false"}`,
+      { method: "DELETE" }
+    ),
+  importObsidianDoc: async (
+    file: File,
+    opts?: { subdir?: string; title?: string; tags?: string }
+  ): Promise<ObsidianDocDetail> => {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (opts?.subdir) fd.append("subdir", opts.subdir);
+    if (opts?.title) fd.append("title", opts.title);
+    if (opts?.tags) fd.append("tags", opts.tags);
+    const token = getStoredToken();
+    const headers = new Headers();
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const res = await fetch(`${getApiBaseUrl()}/api/v1/obsidian/docs/import`, {
+      method: "POST",
+      headers,
+      body: fd,
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const data = await res.json();
+        if (data?.detail) detail = String(data.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    return res.json() as Promise<ObsidianDocDetail>;
+  },
   reindexObsidian: () =>
     request<{ status: string; indexed: number; removed: number }>(
       "/api/v1/obsidian/reindex",
@@ -489,7 +588,12 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(payload),
     }),
-  patchUiPreferences: (payload: { ui_locale?: UiLocale; ui_theme?: UiTheme }) =>
+  patchUiPreferences: (payload: {
+    ui_locale?: UiLocale;
+    ui_theme?: UiTheme;
+    workspace_preset?: WorkspacePresetId;
+    hidden_modules?: ModuleId[];
+  }) =>
     request<SettingsPayload>("/api/v1/settings/preferences", {
       method: "PATCH",
       body: JSON.stringify(payload),
@@ -617,6 +721,24 @@ export const api = {
 
   listInvestEvents: (minScore = 0) =>
     request<InvestEvent[]>(`/api/v1/investing/events?min_score=${minScore}`),
+  listInvestEventsPaged: (params?: {
+    min_score?: number;
+    source?: string;
+    q?: string;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const qs = new URLSearchParams();
+    if (params?.min_score) qs.set("min_score", String(params.min_score));
+    if (params?.source && params.source !== "all") qs.set("source", params.source);
+    if (params?.q && params.q.trim()) qs.set("q", params.q.trim());
+    if (params?.page) qs.set("page", String(params.page));
+    if (params?.page_size) qs.set("page_size", String(params.page_size));
+    const query = qs.toString();
+    return request<InvestEventPage>(
+      `/api/v1/investing/events/paged${query ? `?${query}` : ""}`
+    );
+  },
   createInvestEvent: (payload: { title: string; content: string; source?: string }) =>
     request<InvestEvent>("/api/v1/investing/events", {
       method: "POST",
@@ -906,6 +1028,16 @@ export const api = {
       `/api/v1/llm/providers/${id}/test${model ? `?model=${encodeURIComponent(model)}` : ""}`,
       { method: "POST" }
     ),
+  testLlmConnectionStateless: (payload: {
+    protocol: LlmProtocol;
+    base_url: string;
+    api_key?: string;
+    model: string;
+  }) =>
+    request<LlmTestResult>("/api/v1/llm/test-connection", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   fetchLlmModels: (
     id: string,
     overrides?: { protocol?: LlmProtocol; base_url?: string; api_key?: string }
@@ -1086,6 +1218,11 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(payload),
     }),
+  truncateChatMessagesFrom: (convId: string, msgId: string) =>
+    request<{ deleted: number }>(
+      `/api/v1/chat/conversations/${encodeURIComponent(convId)}/messages/from/${encodeURIComponent(msgId)}`,
+      { method: "DELETE" }
+    ),
   deleteChatConversation: (id: string) =>
     request<void>(`/api/v1/chat/conversations/${id}`, { method: "DELETE" }),
   listChatMessages: (id: string) =>
@@ -1098,6 +1235,14 @@ export const api = {
     request<{ doc_id: string; rel_path: string }>(`/api/v1/chat/conversations/${id}/export-note`, {
       method: "POST",
     }),
+  convertChatToSkill: (id: string, save = false) =>
+    request<ChatToSkillResult>(
+      `/api/v1/chat/conversations/${encodeURIComponent(id)}/to-skill`,
+      {
+        method: "POST",
+        body: JSON.stringify({ save }),
+      }
+    ),
 
   // --- v0.2.0: Long-Term Personal Memory ---
   listMemories: (params?: { category?: string; q?: string; limit?: number }) => {
@@ -1461,6 +1606,208 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  // --- v0.3.0: Web Search & Reading ---
+  getWebSearchConfig: () => request<WebSearchConfig>("/api/v1/web-search/config"),
+  updateWebSearchConfig: (payload: {
+    provider?: WebSearchProviderId;
+    searxng_url?: string;
+    max_results?: number;
+    fetch_timeout_s?: number;
+    max_page_chars?: number;
+    api_keys?: Record<string, string | null>;
+  }) =>
+    request<WebSearchConfig>("/api/v1/web-search/config", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  testWebSearch: (payload: { query?: string; max_results?: number; provider?: string }) =>
+    request<WebSearchTestResult>("/api/v1/web-search/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // --- v0.3.0: Personal Routines / Scheduled AI Automations ---
+  listRoutines: () => request<AgentRoutine[]>("/api/v1/routines"),
+  listRoutineTemplates: () => request<RoutineTemplateItem[]>("/api/v1/routines/templates"),
+  parseRoutineInstruction: (instruction: string) =>
+    request<RoutineParseResult>("/api/v1/routines/parse", {
+      method: "POST",
+      body: JSON.stringify({ instruction }),
+    }),
+  createRoutine: (payload: {
+    name: string;
+    description?: string | null;
+    prompt: string;
+    cron_expr: string;
+    timezone?: string | null;
+    enabled?: boolean;
+    allow_write_tools?: boolean;
+    allowed_write_tools?: string[];
+    channels?: RoutineChannel[];
+    obsidian_subdir?: string;
+    provider_id?: string | null;
+    model?: string | null;
+    max_steps?: number;
+  }) =>
+    request<AgentRoutine>("/api/v1/routines", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateRoutine: (
+    id: string,
+    payload: Partial<{
+      name: string;
+      description: string | null;
+      prompt: string;
+      cron_expr: string;
+      timezone: string | null;
+      enabled: boolean;
+      allow_write_tools: boolean;
+      allowed_write_tools: string[];
+      channels: RoutineChannel[];
+      obsidian_subdir: string;
+      provider_id: string | null;
+      model: string | null;
+      max_steps: number;
+    }>
+  ) =>
+    request<AgentRoutine>(`/api/v1/routines/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteRoutine: (id: string) =>
+    request<void>(`/api/v1/routines/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  runRoutineNow: (id: string, dryRun = true) =>
+    request<{ ok: boolean; run?: AgentRoutineRun; error?: string }>(
+      `/api/v1/routines/${encodeURIComponent(id)}/run`,
+      {
+        method: "POST",
+        body: JSON.stringify({ dry_run: dryRun }),
+      }
+    ),
+  listRoutineRuns: (id: string, limit = 20) =>
+    request<AgentRoutineRun[]>(
+      `/api/v1/routines/${encodeURIComponent(id)}/runs?limit=${limit}`
+    ),
+
+  // --- v0.3.0 P1-1: Chat Document Extraction & Knowledge Notes Semantic RAG ---
+  extractChatDocument: async (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    const token = getStoredToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`${getApiBaseUrl()}/api/v1/chat/extract-document`, {
+      method: "POST",
+      headers,
+      body: fd,
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const data = await res.json();
+        if (data?.detail) detail = String(data.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    return (await res.json()) as {
+      filename: string;
+      file_ext: string;
+      char_count: number;
+      truncated: boolean;
+      parser_engine: string;
+      extracted_text: string;
+    };
+  },
+  semanticSearchObsidian: (q: string, limit = 8) =>
+    request<HybridSearchResponse>(
+      `/api/v1/obsidian/semantic-search?q=${encodeURIComponent(q)}&limit=${limit}`
+    ),
+  reindexObsidianVectors: () =>
+    request<{ ok: boolean; indexed: number }>("/api/v1/obsidian/reindex-vectors", {
+      method: "POST",
+    }),
+
+  // --- v0.3.0 P1-2: Personal Skills / Slash Commands ---
+  listSkills: (enabledOnly = false) =>
+    request<PersonalSkill[]>(`/api/v1/skills${enabledOnly ? "?enabled_only=true" : ""}`),
+  createSkill: (payload: {
+    slug?: string;
+    name: string;
+    description?: string | null;
+    category?: string;
+    prompt_template: string;
+    recommended_tools?: string[];
+    enabled?: boolean;
+  }) =>
+    request<PersonalSkill>("/api/v1/skills", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateSkill: (
+    id: string,
+    payload: Partial<{
+      slug: string;
+      name: string;
+      description: string | null;
+      category: string;
+      prompt_template: string;
+      recommended_tools: string[];
+      enabled: boolean;
+    }>
+  ) =>
+    request<PersonalSkill>(`/api/v1/skills/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteSkill: (id: string) =>
+    request<void>(`/api/v1/skills/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  syncSkillsObsidian: () =>
+    request<{ ok: boolean; synced: number; subdir: string }>("/api/v1/skills/sync-obsidian", {
+      method: "POST",
+    }),
+
+  // --- v0.3.0 P1-4: Speech-to-Text (Whisper API / Local CLI) ---
+  getSpeechConfig: () => request<SpeechConfig>("/api/v1/speech/config"),
+  updateSpeechConfig: (payload: {
+    mode?: "auto" | "openai_whisper" | "local_whisper";
+    provider_id?: string | null;
+    api_base?: string;
+    model?: string;
+    language?: string;
+    api_key?: string | null;
+  }) =>
+    request<SpeechConfig>("/api/v1/speech/config", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  transcribeSpeech: async (blob: Blob, filename = "voice.webm", language?: string) => {
+    const fd = new FormData();
+    fd.append("file", blob, filename);
+    if (language) fd.append("language", language);
+    const token = getStoredToken();
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`${getApiBaseUrl()}/api/v1/speech/transcribe`, {
+      method: "POST",
+      headers,
+      body: fd,
+    });
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const data = await res.json();
+        if (data?.detail) detail = String(data.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    return (await res.json()) as SpeechTranscribeResult;
+  },
 };
 
 export interface ChatStreamCallbacks {
@@ -1481,12 +1828,14 @@ export interface ChatStreamCallbacks {
     auto_compacted?: boolean;
     estimated_context_tokens?: number;
     context_summary?: string | null;
+    rag_sources?: ChatRagSource[];
   }) => void;
   onReasoning?: (text: string) => void;
   onDelta?: (text: string) => void;
   onToolCall?: (tc: ChatToolCallRecord) => void;
   onToolApprovalRequired?: (tc: ChatToolCallRecord & { approval_id: string }) => void;
   onToolResult?: (tc: ChatToolCallRecord) => void;
+  onHeartbeat?: (elapsedSec: number) => void;
   onDone?: (message: ChatMessage) => void;
   onError?: (message: string) => void;
 }
@@ -1502,7 +1851,9 @@ export async function streamChatTurn(
     regenerate?: boolean;
     agent_enabled?: boolean;
     auto_approve_writes?: boolean;
+    rag_enabled?: boolean;
     images?: ChatImageInput[];
+    attachments?: ChatDocAttachment[];
   },
   callbacks: ChatStreamCallbacks,
   signal?: AbortSignal
@@ -1565,6 +1916,7 @@ export async function streamChatTurn(
       else if (evt === "tool_call") callbacks.onToolCall?.(parsed);
       else if (evt === "tool_approval_required") callbacks.onToolApprovalRequired?.(parsed);
       else if (evt === "tool_result") callbacks.onToolResult?.(parsed);
+      else if (evt === "heartbeat") callbacks.onHeartbeat?.(Number(parsed.elapsed_s || 0));
       else if (evt === "done" && parsed.message) callbacks.onDone?.(parsed.message);
       else if (evt === "error") callbacks.onError?.(String(parsed.message || "Stream error"));
     } catch {
@@ -1573,19 +1925,42 @@ export async function streamChatTurn(
     currentEvent = "message";
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
-    let sepIndex = buffer.indexOf("\n\n");
-    while (sepIndex !== -1) {
-      const block = buffer.slice(0, sepIndex).trim();
-      buffer = buffer.slice(sepIndex + 2);
-      if (block) dispatchBlock(block);
-      sepIndex = buffer.indexOf("\n\n");
+  // Guard against dead mobile connections that silently stop delivering bytes (backend heartbeats every 10s)
+  const IDLE_TIMEOUT_MS = 95_000;
+  try {
+    while (true) {
+      let idleTimer: number | undefined;
+      const readPromise = reader.read();
+      const timeoutPromise = new Promise<never>((_resolve, reject) => {
+        idleTimer = window.setTimeout(() => {
+          void reader.cancel().catch(() => {});
+          reject(new Error("响应连接长时间无数据，已自动断开，请点击重试或刷新查看已保存进度。"));
+        }, IDLE_TIMEOUT_MS);
+      });
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await Promise.race([readPromise, timeoutPromise]);
+      } finally {
+        if (idleTimer !== undefined) window.clearTimeout(idleTimer);
+      }
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true }).replace(/\r\n/g, "\n");
+      let sepIndex = buffer.indexOf("\n\n");
+      while (sepIndex !== -1) {
+        const block = buffer.slice(0, sepIndex).trim();
+        buffer = buffer.slice(sepIndex + 2);
+        if (block) dispatchBlock(block);
+        sepIndex = buffer.indexOf("\n\n");
+      }
     }
-  }
-  if (buffer.trim()) {
-    dispatchBlock(buffer.trim());
+    if (buffer.trim()) {
+      dispatchBlock(buffer.trim());
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore
+    }
   }
 }

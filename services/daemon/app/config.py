@@ -28,7 +28,7 @@ def _default_web_dist_dir() -> Path:
 
 @dataclass
 class Settings:
-    version: str = "0.2.0"
+    version: str = "0.3.0"
     host: str = "0.0.0.0"
     port: int = 18790
     hyperman_home: Path = field(default_factory=lambda: Path.home() / ".hyperman")
@@ -48,6 +48,8 @@ class Settings:
     cors_origins: str = ""
     ui_locale: str = "zh-CN"
     ui_theme: str = "default"
+    workspace_preset: str = "all"
+    hidden_modules: list[str] = field(default_factory=list)
     backup_cron_hour: int = 23
     backup_cron_minute: int = 30
     backup_git_enabled: bool = False

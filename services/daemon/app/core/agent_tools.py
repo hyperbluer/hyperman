@@ -13,13 +13,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.agent_hub import agent_hub, detect_providers
 from app.core.brief_engine import generate_morning_brief, today_date_str
 from app.core.ids import new_ulid, utc_now_iso
 from app.core.linker import sync_linked_reminder
+from app.core.mcp_client import namespaced_mcp_tool_name
 from app.core.memory_engine import (
     create_memory,
     delete_memory,
@@ -30,8 +31,19 @@ from app.core.memory_engine import (
 )
 from app.core.obsidian_sync import obsidian_sync
 from app.core.sanitizer import SensitiveContentError, assert_no_secrets
+from app.core.skills_engine import ensure_builtin_skills, skill_to_dict, slugify_skill_name
 from app.core.study_engine import _next_review_iso, get_active_study_profile
+from app.core.web_research import (
+    load_web_search_config,
+)
+from app.core.web_research import (
+    read_web_pages as read_web_pages_core,
+)
+from app.core.web_research import (
+    run_web_search as run_web_search_core,
+)
 from app.db.models import (
+    AgentRoutine,
     AgentSession,
     BizContact,
     BizProject,
@@ -41,7 +53,9 @@ from app.db.models import (
     InvestAsset,
     InvestEvent,
     InvestPlan,
+    McpServer,
     ObsidianDoc,
+    PersonalSkill,
     Reminder,
     SoftwareCatalog,
     StudyMistake,
@@ -244,7 +258,9 @@ def _tool_list_inbox(db: Session, args: dict[str, Any]) -> ToolResultTuple:
     return {"ok": True, "count": len(items), "inbox_items": items}, []
 
 
-def _tool_search_obsidian(db: Session, args: dict[str, Any]) -> ToolResultTuple:
+async def _tool_search_obsidian(db: Session, args: dict[str, Any]) -> ToolResultTuple:
+    from app.core.embeddings import hybrid_search_knowledge
+
     query = str(args.get("query") or "").strip()
     limit = max(1, min(int(args.get("limit") or 8), 20))
     if not query:
@@ -254,6 +270,7 @@ def _tool_search_obsidian(db: Session, args: dict[str, Any]) -> ToolResultTuple:
         return {
             "ok": True,
             "count": len(rows),
+            "used_vector": False,
             "notes": [
                 {
                     "id": d.id,
@@ -267,57 +284,27 @@ def _tool_search_obsidian(db: Session, args: dict[str, Any]) -> ToolResultTuple:
             ],
         }, []
 
-    results: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    try:
-        fts_rows = db.execute(
-            text(
-                "SELECT doc_id, title, snippet(obsidian_fts, 3, '[', ']', '...', 24) AS snip "
-                "FROM obsidian_fts WHERE obsidian_fts MATCH :q LIMIT :lim"
-            ),
-            {"q": query, "lim": limit},
-        ).fetchall()
-        for row in fts_rows:
-            doc = db.get(ObsidianDoc, row[0])
-            if doc:
-                seen_ids.add(doc.id)
-                results.append(
-                    {
-                        "id": doc.id,
-                        "title": doc.title,
-                        "rel_path": doc.rel_path,
-                        "doc_type": doc.doc_type,
-                        "snippet": str(row[2] or "")[:300],
-                    }
-                )
-    except Exception:
-        pass
-
-    if len(results) < limit:
-        like_pat = f"%{query}%"
-        fallback_rows = db.scalars(
-            select(ObsidianDoc)
-            .where(ObsidianDoc.title.ilike(like_pat) | ObsidianDoc.rel_path.ilike(like_pat))
-            .order_by(ObsidianDoc.updated_at.desc())
-            .limit(limit)
-        ).all()
-        for doc in fallback_rows:
-            if doc.id in seen_ids:
-                continue
-            seen_ids.add(doc.id)
-            results.append(
-                {
-                    "id": doc.id,
-                    "title": doc.title,
-                    "rel_path": doc.rel_path,
-                    "doc_type": doc.doc_type,
-                    "snippet": "",
-                }
-            )
-            if len(results) >= limit:
-                break
-
-    return {"ok": True, "query": query, "count": len(results), "notes": results}, []
+    hybrid = await hybrid_search_knowledge(db, query, entity_types=("obsidian",), limit=limit)
+    notes: list[dict[str, Any]] = []
+    for item in hybrid.get("results") or []:
+        meta = item.get("meta") or {}
+        notes.append(
+            {
+                "id": item.get("entity_id"),
+                "title": item.get("title"),
+                "rel_path": meta.get("rel_path") or "",
+                "doc_type": meta.get("doc_type") or "note",
+                "snippet": item.get("snippet") or "",
+                "retrieval_mode": item.get("retrieval_mode") or "fts",
+            }
+        )
+    return {
+        "ok": True,
+        "query": query,
+        "used_vector": bool(hybrid.get("used_vector")),
+        "count": len(notes),
+        "notes": notes,
+    }, []
 
 
 def _tool_read_obsidian_note(db: Session, args: dict[str, Any]) -> ToolResultTuple:
@@ -1516,6 +1503,316 @@ def _tool_add_study_mistake(db: Session, args: dict[str, Any]) -> ToolResultTupl
     )
 
 
+async def _tool_web_search(db: Session, args: dict[str, Any]) -> ToolResultTuple:
+    query = str(args.get("query") or "").strip()
+    if not query:
+        return {"ok": False, "error": "query 不能为空"}, []
+    max_results_raw = args.get("max_results")
+    max_results = int(max_results_raw) if max_results_raw is not None else None
+    freshness = str(args.get("freshness") or "").strip() or None
+    provider = str(args.get("provider") or "").strip() or None
+    res = await run_web_search_core(
+        db,
+        query,
+        max_results=max_results,
+        freshness=freshness,
+        provider_override=provider,
+    )
+    return res, []
+
+
+async def _tool_read_web_pages(db: Session, args: dict[str, Any]) -> ToolResultTuple:
+    raw_urls = args.get("urls")
+    urls: list[str] = []
+    if isinstance(raw_urls, list):
+        urls = [str(u).strip() for u in raw_urls if str(u).strip()]
+    elif isinstance(raw_urls, str) and raw_urls.strip():
+        urls = [raw_urls.strip()]
+    elif args.get("url"):
+        urls = [str(args["url"]).strip()]
+    if not urls:
+        return {"ok": False, "error": "请提供至少一个有效的 http/https URL"}, []
+
+    cfg = load_web_search_config(db)
+    max_chars_raw = args.get("max_chars_per_page")
+    max_chars = (
+        int(max_chars_raw)
+        if max_chars_raw is not None
+        else int(cfg.get("max_page_chars") or 10000)
+    )
+    res = await read_web_pages_core(
+        urls,
+        timeout_s=float(cfg.get("fetch_timeout_s") or 15.0),
+        max_chars_per_page=max_chars,
+    )
+    return res, []
+
+
+def _tool_list_skills(db: Session, args: dict[str, Any]) -> ToolResultTuple:
+    ensure_builtin_skills(db)
+    query = str(args.get("query") or "").strip().lower()
+    category = str(args.get("category") or "").strip().lower()
+    enabled_only = bool(args.get("enabled_only"))
+
+    stmt = select(PersonalSkill).order_by(
+        PersonalSkill.is_builtin.desc(), PersonalSkill.updated_at.desc()
+    )
+    if enabled_only:
+        stmt = stmt.where(PersonalSkill.enabled == 1)
+    if category:
+        stmt = stmt.where(PersonalSkill.category == category)
+    rows = db.scalars(stmt).all()
+
+    items: list[dict[str, Any]] = []
+    tokens = [tok for tok in query.split() if tok] if query else []
+    for row in rows:
+        data = skill_to_dict(row)
+        if tokens:
+            haystack = " ".join(
+                [
+                    data["name"],
+                    data["slug"],
+                    data.get("description") or "",
+                    data["category"],
+                    data["prompt_template"],
+                ]
+            ).lower()
+            if not all(tok in haystack for tok in tokens):
+                continue
+        items.append(data)
+    return {"ok": True, "count": len(items), "skills": items[:30]}, []
+
+
+def _tool_upsert_skill(db: Session, args: dict[str, Any]) -> ToolResultTuple:
+    ensure_builtin_skills(db)
+    name = str(args.get("name") or "").strip()
+    prompt_template = str(args.get("prompt_template") or "").strip()
+    if not name or not prompt_template:
+        return {"ok": False, "error": "name 和 prompt_template 均为必填项"}, []
+
+    description = str(args.get("description") or "").strip() or None
+    category = str(args.get("category") or "general").strip().lower()[:32] or "general"
+    raw_slug = str(args.get("slug") or "").strip()
+    raw_tools = args.get("recommended_tools")
+    recommended_tools = (
+        [str(t).strip() for t in raw_tools if str(t).strip()][:8]
+        if isinstance(raw_tools, list)
+        else []
+    )
+    enabled = bool(args.get("enabled", True))
+    assert_no_secrets(name, description or "", prompt_template)
+
+    skill_id = str(args.get("skill_id") or "").strip()
+    existing: PersonalSkill | None = None
+    if skill_id:
+        existing = db.get(PersonalSkill, skill_id)
+    slug = slugify_skill_name(raw_slug or name)
+    if existing is None:
+        existing = db.scalar(select(PersonalSkill).where(PersonalSkill.slug == slug))
+
+    now = utc_now_iso()
+    if existing is not None:
+        existing.name = name[:128]
+        existing.description = description
+        existing.category = category
+        existing.prompt_template = prompt_template
+        if recommended_tools:
+            existing.recommended_tools_json = json.dumps(recommended_tools, ensure_ascii=False)
+        existing.enabled = 1 if enabled else 0
+        existing.updated_at = now
+        db.commit()
+        db.refresh(existing)
+        return (
+            {"ok": True, "action": "updated", "skill": skill_to_dict(existing)},
+            [("skills.updated", {"action": "updated", "id": existing.id})],
+        )
+
+    skill = PersonalSkill(
+        id=new_ulid("skl"),
+        slug=slug,
+        name=name[:128],
+        description=description,
+        category=category,
+        prompt_template=prompt_template,
+        recommended_tools_json=json.dumps(recommended_tools, ensure_ascii=False),
+        is_builtin=0,
+        enabled=1 if enabled else 0,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(skill)
+    db.commit()
+    db.refresh(skill)
+    return (
+        {"ok": True, "action": "created", "skill": skill_to_dict(skill)},
+        [("skills.updated", {"action": "created", "id": skill.id})],
+    )
+
+
+def _tool_list_mcp_servers(db: Session, args: dict[str, Any]) -> ToolResultTuple:
+    query = str(args.get("query") or "").strip().lower()
+    enabled_only = bool(args.get("enabled_only"))
+    stmt = select(McpServer).order_by(McpServer.created_at.desc())
+    if enabled_only:
+        stmt = stmt.where(McpServer.enabled == 1)
+    rows = db.scalars(stmt).all()
+
+    tokens = [tok for tok in query.split() if tok] if query else []
+    servers: list[dict[str, Any]] = []
+    for srv in rows:
+        try:
+            raw_tools = json.loads(srv.cached_tools_json or "[]")
+        except json.JSONDecodeError:
+            raw_tools = []
+        tools = [
+            {
+                "name": str(t["name"]),
+                "namespaced_name": namespaced_mcp_tool_name(srv.slug, str(t["name"])),
+                "description": str(t.get("description") or ""),
+                "mode": "read" if srv.tool_mode == "read" else "write",
+            }
+            for t in raw_tools
+            if isinstance(t, dict) and t.get("name")
+        ]
+        if tokens:
+            haystack = " ".join(
+                [
+                    srv.name,
+                    srv.slug,
+                    srv.transport,
+                    srv.url or "",
+                    srv.command or "",
+                    " ".join(f"{t['name']} {t['description']}" for t in tools),
+                ]
+            ).lower()
+            if not all(tok in haystack for tok in tokens):
+                continue
+        servers.append(
+            {
+                "id": srv.id,
+                "name": srv.name,
+                "slug": srv.slug,
+                "transport": srv.transport,
+                "enabled": bool(srv.enabled),
+                "tool_mode": "read" if srv.tool_mode == "read" else "write",
+                "last_status": srv.last_status,
+                "tool_count": len(tools),
+                "tools": tools,
+            }
+        )
+    return {"ok": True, "count": len(servers), "servers": servers}, []
+
+
+def _tool_list_routines(db: Session, args: dict[str, Any]) -> ToolResultTuple:
+    from app.core.routine_engine import routine_to_dict
+
+    enabled_only = bool(args.get("enabled_only"))
+    stmt = select(AgentRoutine).order_by(AgentRoutine.id.desc())
+    if enabled_only:
+        stmt = stmt.where(AgentRoutine.enabled == 1)
+    rows = db.scalars(stmt).all()
+    items = [routine_to_dict(r) for r in rows]
+    return {"ok": True, "count": len(items), "routines": items}, []
+
+
+def _tool_create_routine(db: Session, args: dict[str, Any]) -> ToolResultTuple:
+    from app.core.routine_engine import (
+        detect_local_timezone,
+        routine_to_dict,
+        sanitize_channels,
+        sanitize_obsidian_subdir,
+        validate_cron_and_next_run,
+    )
+    from app.core.scheduler import daemon_scheduler
+
+    name = str(args.get("name") or "").strip()
+    prompt = str(args.get("prompt") or "").strip()
+    cron_expr = " ".join(str(args.get("cron_expr") or "").strip().split())
+    if not name or not prompt or not cron_expr:
+        return {"ok": False, "error": "name、prompt 和 cron_expr 均为必填项"}, []
+
+    tz_input = str(args.get("timezone") or "").strip() or detect_local_timezone()
+    try:
+        resolved_tz, next_run_iso = validate_cron_and_next_run(cron_expr, tz_input)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}, []
+
+    raw_channels = args.get("channels") if isinstance(args.get("channels"), list) else ["desktop"]
+    channels = sanitize_channels(raw_channels)
+    enabled = bool(args.get("enabled", True))
+    now = utc_now_iso()
+    routine = AgentRoutine(
+        id=new_ulid("rtn"),
+        name=name[:160],
+        description=str(args.get("description") or "").strip() or None,
+        prompt=prompt,
+        cron_expr=cron_expr,
+        timezone=resolved_tz,
+        enabled=1 if enabled else 0,
+        allow_write_tools=0,
+        allowed_write_tools_json="[]",
+        channels_json=json.dumps(channels, ensure_ascii=False),
+        obsidian_subdir=sanitize_obsidian_subdir(str(args.get("obsidian_subdir") or "")),
+        max_steps=5,
+        next_run_at=next_run_iso if enabled else None,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(routine)
+    db.commit()
+    db.refresh(routine)
+    daemon_scheduler.upsert_routine_job(routine)
+    return (
+        {"ok": True, "routine": routine_to_dict(routine)},
+        [("routines.updated", {"action": "created", "id": routine.id})],
+    )
+
+
+def _tool_toggle_routine(db: Session, args: dict[str, Any]) -> ToolResultTuple:
+    from app.core.routine_engine import routine_to_dict, validate_cron_and_next_run
+    from app.core.scheduler import daemon_scheduler
+
+    routine_id = str(args.get("routine_id") or "").strip()
+    if not routine_id:
+        return {"ok": False, "error": "routine_id 不能为空"}, []
+    routine = db.get(AgentRoutine, routine_id)
+    if routine is None:
+        return {"ok": False, "error": f"未找到定时自动化任务: {routine_id}"}, []
+    enabled = bool(args.get("enabled", not bool(routine.enabled)))
+    routine.enabled = 1 if enabled else 0
+    if enabled:
+        try:
+            _, next_iso = validate_cron_and_next_run(routine.cron_expr, routine.timezone)
+            routine.next_run_at = next_iso
+        except ValueError:
+            pass
+    else:
+        routine.next_run_at = None
+    routine.updated_at = utc_now_iso()
+    db.commit()
+    db.refresh(routine)
+    daemon_scheduler.upsert_routine_job(routine)
+    return (
+        {"ok": True, "routine": routine_to_dict(routine)},
+        [("routines.updated", {"action": "updated", "id": routine.id})],
+    )
+
+
+async def _tool_run_routine_now(db: Session, args: dict[str, Any]) -> ToolResultTuple:
+    from app.core.routine_engine import execute_routine
+
+    routine_id = str(args.get("routine_id") or "").strip()
+    if not routine_id:
+        return {"ok": False, "error": "routine_id 不能为空"}, []
+    dry_run = bool(args.get("dry_run", True))
+    res = await execute_routine(
+        routine_id,
+        trigger_source="dry_run" if dry_run else "manual",
+        dry_run=dry_run,
+    )
+    return res, []
+
+
 # --- Registry ---
 
 PERSONAL_AGENT_TOOLS: list[AgentToolSpec] = [
@@ -2311,6 +2608,266 @@ PERSONAL_AGENT_TOOLS: list[AgentToolSpec] = [
             "required": ["question_text"],
         },
         handler=_tool_add_study_mistake,
+    ),
+    AgentToolSpec(
+        name="web_search",
+        label="联网搜索",
+        description=(
+            "Search the live public internet for up-to-date news, facts, docs, prices, or events. "
+            "Returns numbered sources [1], [2]... for citation. Read-only."
+        ),
+        mode="read",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query keywords."},
+                "max_results": {
+                    "type": "integer",
+                    "description": "Number of results (1-10, default from settings).",
+                },
+                "freshness": {
+                    "type": "string",
+                    "enum": ["oneDay", "oneWeek", "oneMonth", "oneYear", "noLimit"],
+                    "description": "Optional time range hint (supported by Bocha).",
+                },
+            },
+            "required": ["query"],
+        },
+        handler=_tool_web_search,
+    ),
+    AgentToolSpec(
+        name="read_web_pages",
+        label="深度阅读网页",
+        description=(
+            "Fetch and extract clean readable Markdown content from 1 to 4 public http/https URLs "
+            "with SSRF protection and citation numbers. Read-only."
+        ),
+        mode="read",
+        parameters={
+            "type": "object",
+            "properties": {
+                "urls": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "List of 1-4 public http/https URLs to read in detail.",
+                },
+                "max_chars_per_page": {
+                    "type": "integer",
+                    "description": "Optional character cap per page (1200-15000).",
+                },
+            },
+            "required": ["urls"],
+        },
+        handler=_tool_read_web_pages,
+    ),
+    AgentToolSpec(
+        name="list_routines",
+        label="查询定时自动化任务",
+        description=(
+            "List scheduled Personal Assistant AI routines, cron expressions, "
+            "channels, and last run status."
+        ),
+        mode="read",
+        parameters={
+            "type": "object",
+            "properties": {
+                "enabled_only": {
+                    "type": "boolean",
+                    "description": "Only list enabled routines (default false).",
+                },
+            },
+            "required": [],
+        },
+        handler=_tool_list_routines,
+    ),
+    AgentToolSpec(
+        name="create_routine",
+        label="创建定时自动化任务",
+        description=(
+            "Create a recurring scheduled Personal Assistant AI routine with a 5-field cron "
+            "in local timezone and delivery channels (desktop/wechat/bark/obsidian/brief). "
+            "Read-only tools by default for safety. (Write action.)"
+        ),
+        mode="write",
+        parameters={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Short routine name."},
+                "description": {"type": "string", "description": "Optional brief description."},
+                "prompt": {
+                    "type": "string",
+                    "description": "Detailed instruction for the Personal Agent when scheduled.",
+                },
+                "cron_expr": {
+                    "type": "string",
+                    "description": (
+                        "Standard 5-field cron expression in local time, e.g. '30 8 * * 1-5'."
+                    ),
+                },
+                "timezone": {
+                    "type": "string",
+                    "description": "Optional IANA timezone (defaults to local machine timezone).",
+                },
+                "channels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": ["desktop", "wechat", "bark", "obsidian", "brief"],
+                    },
+                    "description": "Delivery channels, e.g. ['desktop', 'wechat'].",
+                },
+                "obsidian_subdir": {
+                    "type": "string",
+                    "description": (
+                        "Obsidian subfolder when 'obsidian' channel is selected "
+                        "(default 'Routines')."
+                    ),
+                },
+                "enabled": {"type": "boolean", "description": "Enable immediately (default true)."},
+            },
+            "required": ["name", "prompt", "cron_expr"],
+        },
+        handler=_tool_create_routine,
+    ),
+    AgentToolSpec(
+        name="toggle_routine",
+        label="启停定时自动化任务",
+        description=(
+            "Enable or pause an existing scheduled Personal Assistant routine by routine_id. "
+            "(Write action.)"
+        ),
+        mode="write",
+        parameters={
+            "type": "object",
+            "properties": {
+                "routine_id": {"type": "string", "description": "Routine ID from list_routines."},
+                "enabled": {"type": "boolean", "description": "True to enable, false to pause."},
+            },
+            "required": ["routine_id", "enabled"],
+        },
+        handler=_tool_toggle_routine,
+    ),
+    AgentToolSpec(
+        name="run_routine_now",
+        label="立即试跑/执行自动化任务",
+        description=(
+            "Trigger an existing scheduled routine immediately (dry_run=true by default to "
+            "preview safely without pushing notifications or mutating data). (Write action.)"
+        ),
+        mode="write",
+        parameters={
+            "type": "object",
+            "properties": {
+                "routine_id": {"type": "string", "description": "Routine ID from list_routines."},
+                "dry_run": {
+                    "type": "boolean",
+                    "description": "True for safe preview (default), false to execute & deliver.",
+                },
+            },
+            "required": ["routine_id"],
+        },
+        handler=_tool_run_routine_now,
+    ),
+    AgentToolSpec(
+        name="list_skills",
+        label="查询本地个人技能",
+        description=(
+            "Search or list the user's saved local Personal Skills (slash prompt templates). "
+            "Use this to inspect existing skills before creating or reusing one."
+        ),
+        mode="read",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Optional fuzzy keyword filter across skill name/slug/template.",
+                },
+                "category": {
+                    "type": "string",
+                    "description": "Optional category (work/investing/research/dev/study/general).",
+                },
+                "enabled_only": {
+                    "type": "boolean",
+                    "description": "Return only enabled skills (default false).",
+                },
+            },
+            "required": [],
+        },
+        handler=_tool_list_skills,
+    ),
+    AgentToolSpec(
+        name="upsert_skill",
+        label="保存或更新本地技能",
+        description=(
+            "Create a new local Personal Skill (or update an existing skill by slug/skill_id). "
+            "Great for summarizing a valuable workflow, prompt framework, or methodology from "
+            "the current AI conversation into a reusable /slash skill with {{input}} placeholder. "
+            "(Write action.)"
+        ),
+        mode="write",
+        parameters={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Clear, concise skill name."},
+                "slug": {
+                    "type": "string",
+                    "description": "Optional short slash command slug (e.g. 'stock-review').",
+                },
+                "description": {
+                    "type": "string",
+                    "description": "One-sentence summary of what this skill accomplishes.",
+                },
+                "category": {
+                    "type": "string",
+                    "enum": ["work", "investing", "research", "dev", "study", "general"],
+                    "description": "Skill category.",
+                },
+                "prompt_template": {
+                    "type": "string",
+                    "description": (
+                        "Reusable prompt instructions distilled from the workflow. "
+                        "Include {{input}} where future user input should go."
+                    ),
+                },
+                "recommended_tools": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of helpful agent tool names.",
+                },
+                "enabled": {"type": "boolean", "description": "Whether enabled (default true)."},
+                "skill_id": {
+                    "type": "string",
+                    "description": "Optional existing skill_id to update.",
+                },
+            },
+            "required": ["name", "prompt_template"],
+        },
+        handler=_tool_upsert_skill,
+    ),
+    AgentToolSpec(
+        name="list_mcp_servers",
+        label="查询 MCP 扩展服务",
+        description=(
+            "Inspect configured external MCP servers, their status (enabled/idle/ok/error), "
+            "and discovered MCP tools. Supports optional fuzzy keyword filtering."
+        ),
+        mode="read",
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Optional fuzzy search across server names and MCP tool names.",
+                },
+                "enabled_only": {
+                    "type": "boolean",
+                    "description": "Only include enabled MCP servers (default false).",
+                },
+            },
+            "required": [],
+        },
+        handler=_tool_list_mcp_servers,
     ),
 ]
 

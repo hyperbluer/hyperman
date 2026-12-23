@@ -129,54 +129,90 @@ export function AiAssistHint({ scene, refreshSignal = 0, onConfigure }: Props) {
     },
   }[scene];
 
+  const badgeLabel = isDisabled
+    ? tx("AI已关闭", "AI Off")
+    : isAiActive
+      ? tx("AI增强", "AI Enhanced")
+      : tx("本地规则", "Local Rules");
+
+  const badgeTooltip = isDisabled
+    ? tx("当前模块已关闭 AI 增强，仅使用本地规则（零 Token）", "AI disabled for this module (local rules only)")
+    : isAiActive
+      ? tx(
+          `${isPinned ? "模块指定模型" : "当前使用模型"}：${activeProvName} (${activeModelName})`,
+          `${isPinned ? "Pinned model" : "Active model"}: ${activeProvName} (${activeModelName})`
+        )
+      : tx("未配置大模型，当前使用本地规则引擎", "No LLM configured; using local rules");
+
+  const configTooltip = isDisabled
+    ? tx("去开启 / 选择模型", "Enable / pick model")
+    : isAiActive
+      ? tx("调整模块模型", "Configure module model")
+      : tx("去配置大模型", "Configure LLM");
+
   return (
     <div
-      className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] ${
+      className={`flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 text-[11px] ${
         isAiActive
           ? "border-indigo-500/30 bg-indigo-500/8 text-slate-300"
           : "border-slate-800 bg-slate-900/55 text-slate-400"
       }`}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-2">
-        {isAiActive ? (
-          <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-400" />
-        ) : (
-          <Cpu className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" />
-        )}
-        <div className="min-w-0 leading-relaxed">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <span
+          className="group relative inline-flex shrink-0"
+          title={badgeTooltip}
+        >
           <span
-            className={`mr-1.5 inline-flex items-center rounded px-1.5 py-0.5 font-medium ${
+            className={`inline-flex cursor-default items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold tracking-tight ${
               isAiActive
-                ? "bg-indigo-500/20 text-indigo-300"
-                : "bg-slate-800 text-slate-300"
+                ? "bg-indigo-600 text-white shadow-xs"
+                : "bg-slate-700/85 text-slate-200"
             }`}
           >
-            {isDisabled
-              ? tx("AI 赋能已关闭 · 本地规则", "AI Disabled · Local Rules")
-              : isAiActive
-                ? tx(
-                    `${isPinned ? "指定模型" : "AI 增强已开启"} · ${activeProvName} (${activeModelName})`,
-                    `${isPinned ? "Pinned Model" : "AI Active"} · ${activeProvName} (${activeModelName})`
-                  )
-                : tx("当前模式：本地规则引擎", "Mode: Local Heuristic Rules")}
+            {isAiActive ? (
+              <Sparkles className="h-3 w-3 shrink-0" />
+            ) : (
+              <Cpu className="h-3 w-3 shrink-0" />
+            )}
+            <span>{badgeLabel}</span>
           </span>
+          <span className="pointer-events-none absolute left-0 top-full z-40 mt-1.5 hidden w-max max-w-xs whitespace-nowrap rounded-lg border border-slate-700 bg-slate-900/95 px-2.5 py-1.5 text-[11px] text-slate-100 shadow-xl backdrop-blur-md group-hover:block">
+            {isAiActive ? (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span className="text-slate-400">
+                  {isPinned ? tx("指定模型：", "Pinned: ") : tx("当前模型：", "Model: ")}
+                </span>
+                <span className="font-mono font-medium text-indigo-300">
+                  {activeProvName} ({activeModelName})
+                </span>
+              </span>
+            ) : (
+              <span>{badgeTooltip}</span>
+            )}
+          </span>
+        </span>
+        <div className="min-w-0 leading-relaxed">
           <span>{isDisabled ? copy.disabled : isAiActive ? copy.active : copy.fallback}</span>
         </div>
       </div>
 
       {onConfigure && (
-        <button
-          type="button"
-          onClick={onConfigure}
-          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700 bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium text-indigo-300 transition hover:border-indigo-500/50 hover:bg-slate-800"
-        >
-          <Settings className="h-3 w-3" />
-          {isDisabled
-            ? tx("去开启 / 选模型", "Enable / Pick Model")
-            : isAiActive
-              ? tx("调整模块模型", "Configure Module")
-              : tx("去配置大模型", "Configure LLM")}
-        </button>
+        <span className="group relative inline-flex shrink-0">
+          <button
+            type="button"
+            onClick={onConfigure}
+            title={configTooltip}
+            aria-label={configTooltip}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-slate-700 bg-slate-900/80 text-indigo-300 transition hover:border-indigo-500/50 hover:bg-slate-800 hover:text-indigo-200"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+          <span className="pointer-events-none absolute right-0 top-full z-40 mt-1.5 hidden whitespace-nowrap rounded-md border border-slate-700 bg-slate-900/95 px-2 py-1 text-[10px] text-slate-200 shadow-lg group-hover:block">
+            {configTooltip}
+          </span>
+        </span>
       )}
     </div>
   );

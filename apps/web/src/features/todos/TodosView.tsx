@@ -43,6 +43,251 @@ function localInputToIso(val: string): string | null {
   return Number.isNaN(d.getTime()) ? val : d.toISOString();
 }
 
+const WEEKDAY_CODES = [
+  { code: "MO", zh: "一", en: "Mon" },
+  { code: "TU", zh: "二", en: "Tue" },
+  { code: "WE", zh: "三", en: "Wed" },
+  { code: "TH", zh: "四", en: "Thu" },
+  { code: "FR", zh: "五", en: "Fri" },
+  { code: "SA", zh: "六", en: "Sat" },
+  { code: "SU", zh: "日", en: "Sun" },
+] as const;
+
+type RecurrencePresetMode =
+  | ""
+  | "FREQ=DAILY"
+  | "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+  | "FREQ=WEEKLY"
+  | "FREQ=WEEKLY;INTERVAL=2"
+  | "FREQ=MONTHLY"
+  | "FREQ=YEARLY"
+  | "custom_weekly"
+  | "custom_monthly"
+  | "custom_interval"
+  | "custom_raw";
+
+const DIRECT_RRULE_PRESETS = new Set<string>([
+  "",
+  "FREQ=DAILY",
+  "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+  "FREQ=WEEKLY",
+  "FREQ=WEEKLY;INTERVAL=2",
+  "FREQ=MONTHLY",
+  "FREQ=YEARLY",
+]);
+
+function parseRruleUi(raw: string): {
+  mode: RecurrencePresetMode;
+  days: string[];
+  monthDay: number;
+  intervalDays: number;
+} {
+  const clean = (raw || "").trim().toUpperCase();
+  if (DIRECT_RRULE_PRESETS.has(clean)) {
+    return { mode: clean as RecurrencePresetMode, days: ["MO", "WE", "FR"], monthDay: 1, intervalDays: 3 };
+  }
+  const weeklyMatch = clean.match(/^FREQ=WEEKLY;BYDAY=([A-Z,]+)$/);
+  if (weeklyMatch) {
+    const days = weeklyMatch[1]
+      .split(",")
+      .filter((d) => WEEKDAY_CODES.some((w) => w.code === d));
+    if (days.length > 0) {
+      return { mode: "custom_weekly", days, monthDay: 1, intervalDays: 3 };
+    }
+  }
+  const monthlyMatch = clean.match(/^FREQ=MONTHLY;BYMONTHDAY=(\d{1,2})$/);
+  if (monthlyMatch) {
+    const md = Math.max(1, Math.min(31, Number(monthlyMatch[1]) || 1));
+    return { mode: "custom_monthly", days: ["MO", "WE", "FR"], monthDay: md, intervalDays: 3 };
+  }
+  const intervalMatch = clean.match(/^FREQ=DAILY;INTERVAL=(\d+)$/);
+  if (intervalMatch) {
+    const n = Math.max(2, Math.min(365, Number(intervalMatch[1]) || 2));
+    return { mode: "custom_interval", days: ["MO", "WE", "FR"], monthDay: 1, intervalDays: n };
+  }
+  return { mode: "custom_raw", days: ["MO", "WE", "FR"], monthDay: 1, intervalDays: 3 };
+}
+
+function formatRruleLabel(
+  rrule: string | null | undefined,
+  tx: (zh: string, en: string) => string
+): string {
+  const clean = (rrule || "").trim().toUpperCase();
+  if (!clean) return tx("不重复", "No repeat");
+  if (clean === "FREQ=DAILY") return tx("每天", "Daily");
+  if (clean === "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR") return tx("每个工作日", "Weekdays");
+  if (clean === "FREQ=WEEKLY;BYDAY=SA,SU") return tx("每周末", "Weekends");
+  if (clean === "FREQ=WEEKLY") return tx("每周", "Weekly");
+  if (clean === "FREQ=WEEKLY;INTERVAL=2") return tx("每两周", "Every 2 weeks");
+  if (clean === "FREQ=MONTHLY") return tx("每月", "Monthly");
+  if (clean === "FREQ=YEARLY") return tx("每年", "Yearly");
+
+  const weeklyMatch = clean.match(/^FREQ=WEEKLY;BYDAY=([A-Z,]+)$/);
+  if (weeklyMatch) {
+    const mapZh: Record<string, string> = {
+      MO: "一",
+      TU: "二",
+      WE: "三",
+      TH: "四",
+      FR: "五",
+      SA: "六",
+      SU: "日",
+    };
+    const mapEn: Record<string, string> = {
+      MO: "Mon",
+      TU: "Tue",
+      WE: "Wed",
+      TH: "Thu",
+      FR: "Fri",
+      SA: "Sat",
+      SU: "Sun",
+    };
+    const codes = weeklyMatch[1].split(",").filter((c) => c in mapZh);
+    if (codes.length > 0) {
+      return tx(
+        `每周${codes.map((c) => mapZh[c]).join("、")}`,
+        `Weekly (${codes.map((c) => mapEn[c]).join(", ")})`
+      );
+    }
+  }
+  const monthlyMatch = clean.match(/^FREQ=MONTHLY;BYMONTHDAY=(\d{1,2})$/);
+  if (monthlyMatch) {
+    return tx(`每月 ${monthlyMatch[1]} 日`, `Monthly on day ${monthlyMatch[1]}`);
+  }
+  const intervalMatch = clean.match(/^FREQ=DAILY;INTERVAL=(\d+)$/);
+  if (intervalMatch) {
+    return tx(`每 ${intervalMatch[1]} 天`, `Every ${intervalMatch[1]} days`);
+  }
+  return rrule || "";
+}
+
+function RecurrenceSelector({
+  value,
+  onChange,
+  tx,
+  className = "",
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  tx: (zh: string, en: string) => string;
+  className?: string;
+}) {
+  const parsed = parseRruleUi(value);
+
+  const handleModeChange = (nextMode: RecurrencePresetMode) => {
+    if (DIRECT_RRULE_PRESETS.has(nextMode)) {
+      onChange(nextMode);
+      return;
+    }
+    if (nextMode === "custom_weekly") {
+      const days = parsed.days.length > 0 ? parsed.days : ["MO", "WE", "FR"];
+      onChange(`FREQ=WEEKLY;BYDAY=${days.join(",")}`);
+    } else if (nextMode === "custom_monthly") {
+      onChange(`FREQ=MONTHLY;BYMONTHDAY=${parsed.monthDay || 1}`);
+    } else if (nextMode === "custom_interval") {
+      onChange(`FREQ=DAILY;INTERVAL=${parsed.intervalDays || 3}`);
+    }
+  };
+
+  const toggleWeekday = (code: string) => {
+    const exists = parsed.days.includes(code);
+    let nextDays = exists ? parsed.days.filter((d) => d !== code) : [...parsed.days, code];
+    if (nextDays.length === 0) nextDays = [code];
+    const order = WEEKDAY_CODES.map((w) => w.code);
+    nextDays.sort((a, b) => order.indexOf(a as (typeof order)[number]) - order.indexOf(b as (typeof order)[number]));
+    onChange(`FREQ=WEEKLY;BYDAY=${nextDays.join(",")}`);
+  };
+
+  return (
+    <div className={`flex flex-wrap items-center gap-1.5 ${className}`}>
+      <div className="relative flex min-w-0 flex-1 items-center">
+        <Repeat className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-cyan-400" />
+        <select
+          value={parsed.mode}
+          onChange={(e) => handleModeChange(e.target.value as RecurrencePresetMode)}
+          aria-label={tx("重复规则", "Recurrence")}
+          className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-2 text-xs text-slate-200 outline-none focus:border-indigo-500"
+        >
+          <option value="">{tx("不重复", "No repeat")}</option>
+          <option value="FREQ=DAILY">{tx("每天", "Daily")}</option>
+          <option value="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR">
+            {tx("每个工作日（周一至周五）", "Weekdays (Mon–Fri)")}
+          </option>
+          <option value="FREQ=WEEKLY">{tx("每周", "Weekly")}</option>
+          <option value="FREQ=WEEKLY;INTERVAL=2">{tx("每两周", "Every 2 weeks")}</option>
+          <option value="FREQ=MONTHLY">{tx("每月", "Monthly")}</option>
+          <option value="FREQ=YEARLY">{tx("每年", "Yearly")}</option>
+          <option value="custom_weekly">{tx("每周指定星期几…", "Custom weekdays…")}</option>
+          <option value="custom_monthly">{tx("每月指定几号…", "Custom day of month…")}</option>
+          <option value="custom_interval">{tx("每隔 N 天…", "Every N days…")}</option>
+          {parsed.mode === "custom_raw" && (
+            <option value="custom_raw">
+              {tx(`自定义：${value}`, `Custom: ${value}`)}
+            </option>
+          )}
+        </select>
+      </div>
+
+      {parsed.mode === "custom_weekly" && (
+        <div className="flex flex-wrap items-center gap-1">
+          {WEEKDAY_CODES.map((w) => {
+            const active = parsed.days.includes(w.code);
+            return (
+              <button
+                key={w.code}
+                type="button"
+                onClick={() => toggleWeekday(w.code)}
+                className={`h-6 min-w-6 rounded-md border px-1.5 text-[11px] font-medium transition ${
+                  active
+                    ? "border-indigo-500 bg-indigo-600 text-white"
+                    : "border-slate-700 bg-slate-950 text-slate-400 hover:border-slate-600 hover:text-slate-200"
+                }`}
+              >
+                {tx(w.zh, w.en)}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {parsed.mode === "custom_monthly" && (
+        <label className="inline-flex items-center gap-1 text-[11px] text-slate-300">
+          <span>{tx("每月", "Day")}</span>
+          <select
+            value={parsed.monthDay}
+            onChange={(e) => onChange(`FREQ=MONTHLY;BYMONTHDAY=${Number(e.target.value) || 1}`)}
+            className="rounded-md border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs text-slate-100 outline-none focus:border-indigo-500"
+          >
+            {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
+              <option key={day} value={day}>
+                {tx(`${day} 日`, `${day}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
+      {parsed.mode === "custom_interval" && (
+        <label className="inline-flex items-center gap-1 text-[11px] text-slate-300">
+          <span>{tx("每", "Every")}</span>
+          <input
+            type="number"
+            min={2}
+            max={365}
+            value={parsed.intervalDays}
+            onChange={(e) => {
+              const n = Math.max(2, Math.min(365, Number(e.target.value) || 2));
+              onChange(`FREQ=DAILY;INTERVAL=${n}`);
+            }}
+            className="w-14 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-center text-xs text-slate-100 outline-none focus:border-indigo-500"
+          />
+          <span>{tx("天", "days")}</span>
+        </label>
+      )}
+    </div>
+  );
+}
+
 export function TodosView({ refreshSignal, onSelectInspect }: Props) {
   const { tx } = useI18n();
   const [todos, setTodos] = useState<TodoItem[]>([]);
@@ -181,11 +426,11 @@ export function TodosView({ refreshSignal, onSelectInspect }: Props) {
               <option value={2}>{tx("P2 普通", "P2 Normal")}</option>
               <option value={3}>{tx("P3 低优", "P3 Low")}</option>
             </select>
-            <input
+            <RecurrenceSelector
               value={eRrule}
-              onChange={(e) => setERrule(e.target.value)}
-              placeholder={tx("重复规则", "Recurrence rule")}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-200 outline-none md:col-span-3"
+              onChange={setERrule}
+              tx={tx}
+              className="md:col-span-3"
             />
             <input
               value={eDesc}
@@ -294,9 +539,12 @@ export function TodosView({ refreshSignal, onSelectInspect }: Props) {
               </span>
             )}
             {todo.rrule && (
-              <span className="inline-flex items-center gap-1 text-cyan-300">
+              <span
+                className="inline-flex items-center gap-1 text-cyan-300"
+                title={todo.rrule}
+              >
                 <Repeat className="h-3 w-3" />
-                {todo.rrule}
+                {formatRruleLabel(todo.rrule, tx)}
               </span>
             )}
           </div>
@@ -382,11 +630,11 @@ export function TodosView({ refreshSignal, onSelectInspect }: Props) {
             <option value={2}>{tx("P2 普通", "P2 Normal")}</option>
             <option value={3}>{tx("P3 低优", "P3 Low")}</option>
           </select>
-          <input
+          <RecurrenceSelector
             value={rrule}
-            onChange={(e) => setRrule(e.target.value)}
-            placeholder={tx("重复规则 (可选 FREQ=WEEKLY)", "Recurrence (optional FREQ=WEEKLY)")}
-            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-200 placeholder-slate-500 outline-none md:col-span-4"
+            onChange={setRrule}
+            tx={tx}
+            className="md:col-span-4"
           />
           <input
             value={description}

@@ -1305,6 +1305,57 @@ async def test_provider_connection(
         }
 
 
+async def test_stateless_connection(
+    *,
+    protocol: str,
+    base_url: str,
+    api_key: str,
+    model: str,
+) -> dict[str, Any]:
+    """Verify connectivity against an unsaved custom LLM endpoint before creating it."""
+    clean_url = base_url.strip().rstrip("/")
+    validate_outbound_url(clean_url, allow_private=True)
+    target_model = model.strip()
+    started = time.perf_counter()
+    chunks: list[str] = []
+    test_prompt = "Reply with OK only."
+    try:
+        async for kind, val in stream_llm_chat(
+            protocol=protocol,
+            base_url=clean_url,
+            api_key=api_key.strip(),
+            model=target_model,
+            messages=[{"role": "user", "content": test_prompt}],
+            temperature=0.0,
+            max_tokens=32,
+        ):
+            if kind == "delta":
+                chunks.append(str(val))
+                if sum(len(c) for c in chunks) > 120:
+                    break
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        preview = "".join(chunks).strip()[:120] or "(empty response)"
+        return {
+            "ok": True,
+            "provider_id": "draft",
+            "model": target_model,
+            "latency_ms": latency_ms,
+            "reply_preview": preview,
+            "error": None,
+        }
+    except Exception as exc:
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        err_msg = _sanitize_preview(str(exc), max_len=400) or "Unknown error"
+        return {
+            "ok": False,
+            "provider_id": "draft",
+            "model": target_model,
+            "latency_ms": latency_ms,
+            "reply_preview": None,
+            "error": err_msg,
+        }
+
+
 async def fetch_provider_models(
     *,
     protocol: str,

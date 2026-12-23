@@ -31,6 +31,7 @@ from app.core.llm_client import (
     save_llm_feature_routing,
     set_provider_api_key,
     test_provider_connection,
+    test_stateless_connection,
 )
 from app.db.database import get_db
 from app.db.models import LlmProvider, LlmUsageLog, SystemSetting
@@ -53,6 +54,7 @@ from app.schemas import (
     LlmQuotaConfig,
     LlmQuotaStatus,
     LlmStatelessModelsFetchRequest,
+    LlmStatelessTestRequest,
     LlmTestResponse,
     LlmUsageLogListResponse,
     LlmUsageLogResponse,
@@ -275,6 +277,25 @@ async def test_provider(
         api_key=api_key,
         model_override=model,
     )
+    return LlmTestResponse(**result)
+
+
+@router.post("/test-connection", response_model=LlmTestResponse)
+async def test_connection_stateless(
+    payload: LlmStatelessTestRequest,
+) -> LlmTestResponse:
+    try:
+        result = await test_stateless_connection(
+            protocol=payload.protocol,
+            base_url=payload.base_url.strip(),
+            api_key=(payload.api_key or "").strip(),
+            model=payload.model.strip(),
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
     return LlmTestResponse(**result)
 
 
